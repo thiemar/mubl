@@ -45,15 +45,7 @@
 #define SCB_AIRCR REG(0xE000ED0CU)
 #define PWR_CR3 REG(0x58024800U + 0x0CU)
 
-struct app_descriptor {
-    uint8_t sig[8];
-    uint32_t image_crc1, image_crc2, image_size, git_hash;
-    uint8_t version_major, version_minor;
-    uint16_t board_id;
-    uint8_t reserved[8];
-};
-__attribute__((section(".app_descriptor"), used)) const struct app_descriptor app_descriptor = {
-    {0x40, 0xa2, 0xe4, 0xf1, 0x64, 0x68, 0x91, 0x06}, 0, 0, 0, GIT_HASH, APP_VERSION, 0, 7352, {0}};
+MUBL_DEFINE_APP_DESCRIPTOR(GIT_HASH, APP_VERSION, 0, 7352);
 
 static void put(char c)
 {

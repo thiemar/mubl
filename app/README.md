@@ -35,19 +35,19 @@ the reset vector must point inside the image it describes.
 ## Descriptor
 
 With the default image formats the bootloader boots only an image carrying a descriptor whose CRCs
-and board ID match.  Put an ArduPilot/PX4-format descriptor right after the vector table:
+and board ID match.  `app/mubl_app.h` provides `MUBL_DEFINE_APP_DESCRIPTOR` to emit the 36-byte
+ArduPilot/PX4-format descriptor in `.app_descriptor` (invoke once at file scope) and helpers to
+read the stamped CRC and image size at run time:
 
 ```c
-struct app_descriptor {
-    uint8_t sig[8];
-    uint32_t image_crc1, image_crc2, image_size, git_hash;
-    uint8_t version_major, version_minor;
-    uint16_t board_id;
-    uint8_t reserved[8];
-};
-__attribute__((section(".app_descriptor"), used))
-const struct app_descriptor app_descriptor = {
-    {0x40, 0xa2, 0xe4, 0xf1, 0x64, 0x68, 0x91, 0x06}, 0, 0, 0, GIT_HASH, 1, 0, MUBL_BOARD_ID, {0}};
+#define MUBL_HANDOFF_ADDR 0x20000000          /* the bootloader board's value */
+#include "mubl_app.h"
+
+MUBL_DEFINE_APP_DESCRIPTOR(GIT_HASH, 1, 0, MUBL_BOARD_ID);
+
+/* e.g. for DroneCAN GetNodeInfo.software_version.image_crc: */
+uint64_t crc = mubl_app_image_crc();
+uint32_t size = mubl_app_image_size();
 ```
 
 ```
@@ -60,6 +60,14 @@ then fill in its size and CRCs after linking:
 tools/mubl_image.py stamp app.bin                # in place; prints the result
 tools/mubl_image.py apj app.bin --board-id N     # for uploader.py, QGroundControl, Mission Planner
 ```
+
+> **Note:** If you define your own descriptor instead of using `MUBL_DEFINE_APP_DESCRIPTOR`, it must
+> be qualified `const volatile` (not plain `const`).  `tools/mubl_image.py stamp` patches
+> `image_crc1`, `image_crc2`, and `image_size` into the linked binary after compilation; without
+> `volatile` on the object definition itself, the compiler (especially at `-O2` or with LTO) can
+> constant-fold reads back to the compile-time zeros, and casting a plain `const` object to
+> `const volatile*` is undefined behavior in C/C++.  `const volatile` keeps `.app_descriptor` in
+> read-only flash while forcing real flash loads at run time.
 
 The legacy `APDesc00` descriptor (thiemar, early PX4: CRC-64 over the image) is accepted too, and
 `stamp` fills it the same way.  `MUBL_IMG_RAW` accepts images with no descriptor; see the README

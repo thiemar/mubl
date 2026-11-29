@@ -8,12 +8,19 @@
  * settings).  The application's linker script must keep that RAM out of .data, .bss and the stack
  * (see app/README.md).
  *
- *   mubl_app_info(&info)    what the bootloader passed: the link it used, CAN node ID and bitrate,
- *                           UART baud rate, SRXL2 device ID, and the boot attempt count
- *   mubl_app_confirm()      this boot is good: clears the attempt count (MUBL_MAX_BOOT_ATTEMPTS)
- *   mubl_app_request(...)   ask the bootloader to stay after the next reset, optionally on one link
- *                           and, for DroneCAN, to fetch an image from a file server at once; then
- *                           reset the MCU (NVIC_SystemReset)
+ *   mubl_app_info(&info)               what the bootloader passed: the link it used, CAN node ID
+ *                                      and bitrate, UART baud rate, SRXL2 device ID, and the boot
+ *                                      attempt count
+ *   mubl_app_confirm()                 this boot is good: clears the attempt count
+ *                                      (MUBL_MAX_BOOT_ATTEMPTS)
+ *   mubl_app_request(...)              ask the bootloader to stay after the next reset, optionally
+ *                                      on one link and, for DroneCAN, to fetch an image from a
+ *                                      file server at once; then reset the MCU (NVIC_SystemReset)
+ *   MUBL_DEFINE_APP_DESCRIPTOR(...)    define the 36-byte ArduPilot/PX4 application descriptor in
+ *                                      section .app_descriptor (const volatile, so reads observe
+ *                                      the values stamped into flash post-link)
+ *   mubl_app_image_crc()               read the 64-bit stamped image CRC from flash
+ *   mubl_app_image_size()              read the stamped image size in bytes from flash
  *
  * Call mubl_app_info early (before anything can overwrite the block), then mubl_app_confirm once
  * the application is known to run.
@@ -145,6 +152,84 @@ static inline void mubl_app_wait_alloc(uint32_t can_bitrate)
     h[27] = 0;
     mubl__put32(h + 4, mubl__crc32(h + 8, 20U));
     mubl__put32(h, MUBL_HANDOFF_TO_BL);
+}
+
+/*
+ * ArduPilot/PX4 application descriptor (36 bytes, placed in .app_descriptor after the vector table
+ * and stamped post-link by tools/mubl_image.py stamp).
+ *
+ * The descriptor is defined `const volatile`: `const` keeps it in read-only flash, while `volatile`
+ * prevents the compiler (including under LTO) from constant-folding reads of image_crc1/image_crc2/
+ * image_size back to the pre-stamp zeros written at compile time.
+ */
+#define MUBL_APP_DESCRIPTOR_SIGNATURE {0x40U, 0xA2U, 0xE4U, 0xF1U, 0x64U, 0x68U, 0x91U, 0x06U}
+
+typedef struct {
+    uint8_t sig[8];
+    uint32_t image_crc1;
+    uint32_t image_crc2;
+    uint32_t image_size;
+    uint32_t git_hash;
+    uint8_t version_major;
+    uint8_t version_minor;
+    uint16_t board_id;
+    uint8_t reserved[8];
+} mubl_app_descriptor_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(mubl_app_descriptor_t) == 36U, "mubl_app_descriptor_t must be 36 bytes");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(mubl_app_descriptor_t) == 36U, "mubl_app_descriptor_t must be 36 bytes");
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern const volatile mubl_app_descriptor_t mubl_app_descriptor;
+#ifdef __cplusplus
+}
+#endif
+
+#ifdef __cplusplus
+#define MUBL__APP_DESC_LINKAGE extern "C"
+#else
+#define MUBL__APP_DESC_LINKAGE
+#endif
+
+#define MUBL_DEFINE_APP_DESCRIPTOR(git_hash_, ver_major_, ver_minor_, board_id_)                \
+    MUBL__APP_DESC_LINKAGE __attribute__((section(".app_descriptor"), used))                    \
+    const volatile mubl_app_descriptor_t mubl_app_descriptor = {                                \
+        MUBL_APP_DESCRIPTOR_SIGNATURE,                                                          \
+        0U,                                                                                     \
+        0U,                                                                                     \
+        0U,                                                                                     \
+        (uint32_t)(git_hash_),                                                                  \
+        (uint8_t)(ver_major_),                                                                  \
+        (uint8_t)(ver_minor_),                                                                  \
+        (uint16_t)(board_id_),                                                                  \
+        {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}                                                        \
+    }
+
+static inline uint64_t mubl_app_image_crc_from(const volatile mubl_app_descriptor_t* desc)
+{
+    const uint64_t lo = desc->image_crc1;
+    const uint64_t hi = desc->image_crc2;
+    return lo | (hi << 32);
+}
+
+static inline uint32_t mubl_app_image_size_from(const volatile mubl_app_descriptor_t* desc)
+{
+    return desc->image_size;
+}
+
+static inline uint64_t mubl_app_image_crc(void)
+{
+    return mubl_app_image_crc_from(&mubl_app_descriptor);
+}
+
+static inline uint32_t mubl_app_image_size(void)
+{
+    return mubl_app_image_size_from(&mubl_app_descriptor);
 }
 
 #endif /* MUBL_APP_H */

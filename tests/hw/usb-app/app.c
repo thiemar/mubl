@@ -21,15 +21,7 @@
 #define GIT_HASH 0
 #endif
 
-struct app_descriptor {
-    uint8_t sig[8];
-    uint32_t image_crc1, image_crc2, image_size, git_hash;
-    uint8_t version_major, version_minor;
-    uint16_t board_id;
-    uint8_t reserved[8];
-};
-__attribute__((section(".app_descriptor"), used)) const struct app_descriptor app_descriptor = {
-    {0x40, 0xa2, 0xe4, 0xf1, 0x64, 0x68, 0x91, 0x06}, 0, 0, 0, GIT_HASH, APP_VERSION, 0, MUBL_BOARD_ID, {0}};
+MUBL_DEFINE_APP_DESCRIPTOR(GIT_HASH, APP_VERSION, 0, MUBL_BOARD_ID);
 
 #define SYST_CSR_ REG32(0xE000E010U)
 #define SYST_RVR_ REG32(0xE000E014U)
