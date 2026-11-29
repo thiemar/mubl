@@ -51,10 +51,10 @@ application can rely on.
 
 ## Links: detection and priority
 
-A board lists its links in `MUBL_LINK_PRIORITY`, highest first.  At start every link listens at
-once.  The serial protocol says nothing until a host has synced; SRXL2 announces itself only as the
+A board lists its links in `MUBL_LINK_PRIORITY`, highest first.  At start every link receives at
+once.  The serial driver transmits nothing until a host has synced; SRXL2 announces itself only as the
 specification requires; DroneCAN transmits nothing until it knows the bitrate (configured, handed
-off, or detected from traffic it has heard).
+off, or detected from traffic it has received since boot).
 
 | Link | Detected when |
 | --- | --- |
@@ -65,7 +65,7 @@ off, or detected from traffic it has heard).
 
 Priority decides:
 
-- **who speaks first on a shared UART.**  Serial and SRXL2 may share one port (typically the
+- **who transmits first on a shared UART.**  Serial and SRXL2 may share one port (typically the
   single-wire SRXL2 line of an ESC or servo, also used for bench flashing).  Both parsers see every
   byte until one decodes a valid frame and claims the port.  Before that only the higher-priority
   protocol may transmit: with SRXL2 first the device announces itself; with serial first it stays
@@ -77,8 +77,8 @@ Priority decides:
 - **start-up order** and poll order.
 
 `MUBL_DETECT_EXTEND_MS` optionally lengthens the boot delay once when a link is first detected.
-An application can also name one link in its handoff request, which then runs alone with the
-parameters given (bitrate, node ID, baud rate, SRXL2 device ID).
+An application can also name a specific link in its handoff request, which then runs exclusively with the
+parameters given (e.g. bitrate, node ID, baud rate, SRXL2 device ID).
 
 ## Updating safely
 
