@@ -30,6 +30,8 @@
 
 #define MUBL_HANDOFF_TO_BL 0x4C42756DU
 #define MUBL_HANDOFF_TO_APP 0x5041756DU
+#define MUBL_HANDOFF_FLAG_STAY 1U
+#define MUBL_HANDOFF_FLAG_WAIT_ALLOC 2U
 #define MUBL_LINK_ANY 0
 #define MUBL_LINK_DRONECAN 1
 #define MUBL_LINK_SERIAL 2
@@ -109,7 +111,7 @@ static inline void mubl_app_request(uint8_t link, uint8_t can_node_id, uint32_t 
     h[8] = (uint8_t)(20U + n);
     h[9] = 0;
     h[10] = 1;                 /* version */
-    h[11] = 1;                 /* stay in the bootloader */
+    h[11] = MUBL_HANDOFF_FLAG_STAY; /* stay in the bootloader */
     h[12] = link;
     h[13] = 0;
     h[14] = can_node_id;
@@ -120,6 +122,28 @@ static inline void mubl_app_request(uint8_t link, uint8_t can_node_id, uint32_t 
     h[25] = h[26] = 0;
     h[27] = n;
     mubl__put32(h + 4, mubl__crc32(h + 8, 20U + n));
+    mubl__put32(h, MUBL_HANDOFF_TO_BL);
+}
+
+/* Return straight to the bootloader to wait for a DroneCAN dynamic node ID allocation (suppressing
+ * MUBL_DC_ALLOC_TIMEOUT_MS and not counting as an unconfirmed boot); boot the app once allocated. */
+static inline void mubl_app_wait_alloc(uint32_t can_bitrate)
+{
+    uint8_t* h = mubl__block();
+    h[8] = 20U;
+    h[9] = 0;
+    h[10] = 1;
+    h[11] = MUBL_HANDOFF_FLAG_WAIT_ALLOC;
+    h[12] = MUBL_LINK_DRONECAN;
+    h[13] = 0;
+    h[14] = 0;
+    h[15] = 0;
+    mubl__put32(h + 16, can_bitrate);
+    mubl__put32(h + 20, 0);
+    h[24] = 0;
+    h[25] = h[26] = 0;
+    h[27] = 0;
+    mubl__put32(h + 4, mubl__crc32(h + 8, 20U));
     mubl__put32(h, MUBL_HANDOFF_TO_BL);
 }
 

@@ -130,10 +130,36 @@
 #define MUBL_COMPAT_PX4_CAN 0                     /* PX4/thiemar bxCAN filter-register handoff */
 #endif
 
+/* ---- Links -------------------------------------------------------------------------------- */
+
+#ifndef MUBL_DRONECAN
+#define MUBL_DRONECAN 0
+#endif
+#ifndef MUBL_SERIAL
+#define MUBL_SERIAL 0
+#endif
+#ifndef MUBL_SRXL2
+#define MUBL_SRXL2 0
+#endif
+#ifndef MUBL_USB
+#define MUBL_USB 0                    /* the serial protocol over USB CDC-ACM (MUBL_LINK_USB) */
+#endif
+#if !MUBL_DRONECAN && !MUBL_SERIAL && !MUBL_SRXL2 && !MUBL_USB
+#error "board.h enables no link (MUBL_DRONECAN, MUBL_SERIAL, MUBL_SRXL2, MUBL_USB)"
+#endif
+#define MUBL_CAN_ONLY (MUBL_DRONECAN && !MUBL_SERIAL && !MUBL_SRXL2 && !MUBL_USB)
+#ifndef MUBL_LINK_PRIORITY
+#define MUBL_LINK_PRIORITY MUBL_LINK_USB, MUBL_LINK_DRONECAN, MUBL_LINK_SRXL2, MUBL_LINK_SERIAL
+#endif
+
 /* ---- Boot policy -------------------------------------------------------------------------- */
 
 #ifndef MUBL_BOOT_DELAY_MS
+#if MUBL_CAN_ONLY
+#define MUBL_BOOT_DELAY_MS 0          /* CAN-only boards boot immediately once allocated */
+#else
 #define MUBL_BOOT_DELAY_MS 1000       /* with a valid application: time to wait for a host first */
+#endif
 #endif
 #ifndef MUBL_DETECT_EXTEND_MS
 #define MUBL_DETECT_EXTEND_MS 0       /* added to the boot delay once when the first link is detected */
@@ -184,27 +210,6 @@
 #define MUBL_CAN_STANDBY_LEVEL 1
 #endif
 
-/* ---- Links -------------------------------------------------------------------------------- */
-
-#ifndef MUBL_DRONECAN
-#define MUBL_DRONECAN 0
-#endif
-#ifndef MUBL_SERIAL
-#define MUBL_SERIAL 0
-#endif
-#ifndef MUBL_SRXL2
-#define MUBL_SRXL2 0
-#endif
-#ifndef MUBL_USB
-#define MUBL_USB 0                    /* the serial protocol over USB CDC-ACM (MUBL_LINK_USB) */
-#endif
-#if !MUBL_DRONECAN && !MUBL_SERIAL && !MUBL_SRXL2 && !MUBL_USB
-#error "board.h enables no link (MUBL_DRONECAN, MUBL_SERIAL, MUBL_SRXL2, MUBL_USB)"
-#endif
-#ifndef MUBL_LINK_PRIORITY
-#define MUBL_LINK_PRIORITY MUBL_LINK_USB, MUBL_LINK_DRONECAN, MUBL_LINK_SRXL2, MUBL_LINK_SERIAL
-#endif
-
 /* DroneCAN */
 #ifndef MUBL_CAN_FD
 #define MUBL_CAN_FD 0                 /* 1: CAN FD frames (FDCAN only); the bus must be CAN FD */
@@ -240,7 +245,10 @@
 #define MUBL_DC_HOLD_ON_GETNODEINFO 0 /* 1: a GetNodeInfo request keeps the bootloader running */
 #endif
 #ifndef MUBL_DC_WAIT_ALLOC
-#define MUBL_DC_WAIT_ALLOC 0          /* 1: do not boot the application until DroneCAN has a node ID */
+#define MUBL_DC_WAIT_ALLOC MUBL_CAN_ONLY /* 1: do not boot the application until DroneCAN has a node ID */
+#endif
+#ifndef MUBL_DC_ALLOC_TIMEOUT_MS
+#define MUBL_DC_ALLOC_TIMEOUT_MS 0    /* >0: stop waiting for allocation after this many ms and boot app */
 #endif
 #ifndef MUBL_DC_LOG
 #define MUBL_DC_LOG 1                 /* uavcan.protocol.debug.LogMessage on update start/end */

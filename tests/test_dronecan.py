@@ -303,5 +303,102 @@ class DroneCANWaitAlloc(DroneCAN):
         self.assertEqual(self.sim.read_handoff()['node_id'], nid)
 
 
+@unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
+class DroneCANCanOnlyAndTimeout(unittest.TestCase):
+    geometry = 1
+
+    def _make_sim(self, defines):
+        self.sim = Sim(self.geometry, defines=defines).fresh()
+        self.clock = VirtualClock()
+        self.bus = VirtualBus(self.clock)
+        self.sim.set_time(int(self.clock() * 1000))
+        self.c = CNodeLibrary(self.bus, self.sim.path, 'mubl')
+        self.tmp = tempfile.mkdtemp()
+        self.closers = []
+
+    def setUp(self):
+        self.closers = []
+
+    def tearDown(self):
+        for c in self.closers:
+            c.close()
+
+    node = DroneCAN.node
+    server = DroneCAN.server
+    run_until = DroneCAN.run_until
+
+    def test_can_only_defaults_wait_and_boot_immediately(self):
+        # CAN-only board defaults: MUBL_DC_WAIT_ALLOC=1, MUBL_BOOT_DELAY_MS=0, no timeout.
+        self._make_sim({'MUBL_SERIAL': 0, 'MUBL_SRXL2': 0, 'MUBL_USB': 0})
+        img = make_image(self.sim, size=20000, seed=21)
+        self.sim.load(img)
+        self.sim.can_bus_bitrate(500000)
+        self.sim.boot()
+        self.assertFalse(self.run_until(lambda: self.sim.state() != STATE_BOOTLOADER, 6, []))
+        self.assertEqual(self.sim.stay_reason(), STAY_ALLOC)
+        s = self.server()
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 15, [s]))
+        h = self.sim.read_handoff()
+        self.assertGreater(h['node_id'], 0)
+        self.assertEqual(h['bitrate'], 500000)
+
+    def test_alloc_timeout_silent_bus_boots_unallocated(self):
+        self._make_sim({'MUBL_SERIAL': 0, 'MUBL_SRXL2': 0, 'MUBL_USB': 0, 'MUBL_DC_ALLOC_TIMEOUT_MS': 5000})
+        img = make_image(self.sim, size=20000, seed=22)
+        self.sim.load(img)
+        self.sim.boot()
+        # Must stay in bootloader through 4.5 s on a silent bus.
+        self.assertFalse(self.run_until(lambda: self.sim.state() != STATE_BOOTLOADER, 4.5, []))
+        self.assertEqual(self.sim.stay_reason(), STAY_ALLOC)
+        # Must boot into application right after 5 s with node_id=0, bitrate=0.
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 1.0, []))
+        h = self.sim.read_handoff()
+        self.assertEqual((h['node_id'], h['bitrate']), (0, 0))
+
+    def test_alloc_timeout_active_bus_no_allocator(self):
+        self._make_sim({'MUBL_SERIAL': 0, 'MUBL_SRXL2': 0, 'MUBL_USB': 0, 'MUBL_DC_ALLOC_TIMEOUT_MS': 5000})
+        img = make_image(self.sim, size=20000, seed=23)
+        self.sim.load(img)
+        self.sim.can_bus_bitrate(500000)
+        self.sim.boot()
+        # A peer broadcasts NodeStatus, so autobaud completes, but there is no allocator.
+        s = self.server(allocate=False)
+        self.assertFalse(self.run_until(lambda: self.sim.state() != STATE_BOOTLOADER, 4.5, [s]))
+        self.assertEqual(self.sim.can_bitrate(), 500000)
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 1.0, [s]))
+        h = self.sim.read_handoff()
+        self.assertEqual((h['node_id'], h['bitrate']), (0, 500000))
+
+    def test_alloc_before_timeout_boots_with_id(self):
+        self._make_sim({'MUBL_SERIAL': 0, 'MUBL_SRXL2': 0, 'MUBL_USB': 0, 'MUBL_DC_ALLOC_TIMEOUT_MS': 5000})
+        img = make_image(self.sim, size=20000, seed=24)
+        self.sim.load(img)
+        self.sim.can_bus_bitrate(1000000)
+        self.sim.boot()
+        s = self.server()
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 4.0, [s]))
+        h = self.sim.read_handoff()
+        self.assertGreater(h['node_id'], 0)
+        self.assertEqual(h['bitrate'], 1000000)
+
+    def test_app_wait_alloc_handoff_suppresses_timeout_and_boot_attempts(self):
+        self._make_sim({'MUBL_SERIAL': 0, 'MUBL_SRXL2': 0, 'MUBL_USB': 0, 'MUBL_DC_ALLOC_TIMEOUT_MS': 5000})
+        img = make_image(self.sim, size=20000, seed=25)
+        self.sim.load(img)
+        self.sim.can_bus_bitrate(500000)
+        # App jumps back with FLAG_WAIT_ALLOC (bit 1 = 2), stay=0, bitrate=500000.
+        self.sim.write_handoff(flags=2, link=LINK_DRONECAN, bitrate=500000)
+        self.sim.boot(keep_ram=True)
+        # Must NOT time out at 5 s; holds indefinitely until allocated.
+        self.assertFalse(self.run_until(lambda: self.sim.state() != STATE_BOOTLOADER, 7.0, []))
+        self.assertEqual(self.sim.stay_reason(), STAY_ALLOC)
+        s = self.server()
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 10.0, [s]))
+        h = self.sim.read_handoff()
+        self.assertGreater(h['node_id'], 0)
+        self.assertEqual(h['bitrate'], 500000)
+        self.assertEqual(h['boot_attempts'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

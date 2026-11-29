@@ -14,5 +14,6 @@ void app_request(uint8_t link, uint8_t node, uint32_t bitrate, uint8_t server, c
 {
     mubl_app_request(link, node, bitrate, server, path, baud, srxl2);
 }
+void app_wait_alloc(uint32_t bitrate) { mubl_app_wait_alloc(bitrate); }
 int app_info(mubl_info_t* out) { return mubl_app_info(out); }
 void app_confirm(void) { mubl_app_confirm(); }

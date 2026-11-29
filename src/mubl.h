@@ -65,6 +65,7 @@ enum {
 typedef struct {
     uint8_t valid;               /* a request was found */
     uint8_t stay;                /* stay in the bootloader */
+    uint8_t wait_alloc;          /* wait for DroneCAN node ID allocation (no timeout), then boot */
     uint8_t link;                /* MUBL_LINK_*: use only this link (0: detect) */
     uint8_t can_node_id;
     uint8_t can_server_node_id;  /* with path: start reading the image at once */

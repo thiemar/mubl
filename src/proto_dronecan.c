@@ -49,6 +49,10 @@ static struct {
     uint8_t retries;
     uint8_t failed;
     uint8_t path_len;
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+    uint8_t alloc_timeout_active;
+    uint32_t alloc_deadline;
+#endif
     uint32_t bitrate;
     uint32_t switch_at, status_at, alloc_at, followup_at, read_at;
     uint32_t offset;          /* next file offset to read */
@@ -279,9 +283,10 @@ static void set_node_id(uint8_t id, uint32_t now)
     dc_tiny_init(&d.tiny, id, d.rx, sizeof d.rx);
     hal_can_filter(id);
     mubl_session()->can_node_id = id;
-#if MUBL_DC_WAIT_ALLOC
-    mubl_wait_alloc(false);
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+    d.alloc_timeout_active = 0;
 #endif
+    mubl_wait_alloc(false);
     const mubl_request_t* req = mubl_request();
     if (req->link == LINK && req->can_server_node_id != 0U && req->path_len != 0U) {
         d.server = req->can_server_node_id;
@@ -389,6 +394,12 @@ void dronecan_poll(uint32_t now)
         } else if (hal_can_error() || (int32_t)(now - d.switch_at) >= 0) {
             listen_at((uint8_t)((d.rate + 1U) % (sizeof rates / sizeof rates[0])), now);
         }
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+        if (d.alloc_timeout_active && (int32_t)(now - d.alloc_deadline) >= 0) {
+            d.alloc_timeout_active = 0;
+            mubl_wait_alloc(false);
+        }
+#endif
         return;
     }
     while (hal_can_receive(&f)) {
@@ -400,6 +411,13 @@ void dronecan_poll(uint32_t now)
     }
     now = mubl_now();
     if (d.state == ALLOCATE) {
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+        if (d.alloc_timeout_active && (int32_t)(now - d.alloc_deadline) >= 0) {
+            d.alloc_timeout_active = 0;
+            mubl_wait_alloc(false);
+            return;
+        }
+#endif
         if (d.followup && (int32_t)(now - d.followup_at) >= 0) {
             d.followup = 0;
             send_allocation();                            /* Rule D, second stage */
@@ -442,9 +460,15 @@ void dronecan_start(void)
         d.state = AUTOBAUD;
         listen_at(0, now);
     }
-#if MUBL_DC_WAIT_ALLOC
-    if (d.state != READY) mubl_wait_alloc(true);
+    if (d.state != READY && (MUBL_DC_WAIT_ALLOC || (req->valid && req->wait_alloc))) {
+        mubl_wait_alloc(true);
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+        if (!(req->valid && req->wait_alloc)) {
+            d.alloc_timeout_active = 1;
+            d.alloc_deadline = now + (uint32_t)MUBL_DC_ALLOC_TIMEOUT_MS;
+        }
 #endif
+    }
 }
 
 void dronecan_stop(void)
@@ -452,9 +476,10 @@ void dronecan_stop(void)
     if (d.updating) update_abort(LINK);
     d.updating = 0;
     d.state = OFF;
-#if MUBL_DC_WAIT_ALLOC
-    mubl_wait_alloc(false);
+#if MUBL_DC_ALLOC_TIMEOUT_MS > 0
+    d.alloc_timeout_active = 0;
 #endif
+    mubl_wait_alloc(false);
     hal_can_stop();
 }
 

@@ -9,7 +9,7 @@
  *   4  crc           zlib CRC-32 of the `length` bytes from offset 8
  *   8  length        20 + path_len
  *   10 version       1
- *   11 flags         to the bootloader: bit 0 stay in the bootloader
+ *   11 flags         to the bootloader: bit 0 stay in the bootloader; bit 1 wait for DroneCAN allocation (no timeout)
  *   12 link          to the bootloader: link to use (0: detect); to the app: link used (0: none)
  *   13 boot_attempts to the app: boots the application has not confirmed (it clears the magic)
  *   14 can_node_id
@@ -31,6 +31,7 @@
 
 #define FIXED 20U
 #define FLAG_STAY 1U
+#define FLAG_WAIT_ALLOC 2U
 
 MUBL_STATIC_ASSERT(MUBL_HANDOFF_SIZE >= 8 + FIXED + 200, "handoff block too small for a path");
 
@@ -104,6 +105,7 @@ void handoff_read(mubl_request_t* req)
             if (n > len - FIXED) n = (uint8_t)(len - FIXED);
             req->valid = 1;
             req->stay = h[11] & FLAG_STAY;
+            req->wait_alloc = (h[11] & FLAG_WAIT_ALLOC) != 0U;
             req->link = h[12] < MUBL_LINK_COUNT ? h[12] : 0;
             req->can_node_id = h[14] & 0x7FU;
             req->can_server_node_id = h[15] & 0x7FU;
