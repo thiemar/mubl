@@ -4,7 +4,7 @@
  * SRXL2 single-wire on USART2 PD5; USB on the Nucleo's user connector (OTG_FS, PA11/PA12).  The bootloader is sector 0 (128 KiB).
  */
 #define MUBL_FAMILY MUBL_FAMILY_H7
-#define MUBL_BOARD_NAME "org.sfwa.mubl.h743"
+#define MUBL_BOARD_NAME "ch.e76.mubl.h743"
 #define MUBL_BOARD_ID 7431
 
 #define MUBL_BL_SIZE (128 * 1024)

@@ -9,4 +9,4 @@
 #define MUBL_LINK_PRIORITY MUBL_LINK_DRONECAN
 #include "../f042-node/board.h"
 #undef MUBL_BOARD_NAME
-#define MUBL_BOARD_NAME "org.sfwa.mubl.f042-can"
+#define MUBL_BOARD_NAME "ch.e76.mubl.f042-can"

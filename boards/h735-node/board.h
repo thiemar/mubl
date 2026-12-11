@@ -5,7 +5,7 @@
  * can stop the part until power is removed.
  */
 #define MUBL_FAMILY MUBL_FAMILY_H7
-#define MUBL_BOARD_NAME "org.sfwa.mubl.h735"
+#define MUBL_BOARD_NAME "ch.e76.mubl.h735"
 #define MUBL_BOARD_ID 7351
 
 #define MUBL_BL_SIZE (128 * 1024)

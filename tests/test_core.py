@@ -490,3 +490,16 @@ class HardwareCrc(unittest.TestCase):
                                os.path.join(ROOT, 'src', 'hal', 'host', 'crc_model.c'), '-o', out])
         r = subprocess.run([out], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout)
+
+
+class GD32Flash(unittest.TestCase):
+    def test_against_model(self):
+        import subprocess
+        from sim import BUILD, CC, ROOT
+        out = os.path.join(BUILD, 'gd32e230_flash_test')
+        os.makedirs(BUILD, exist_ok=True)
+        subprocess.check_call([CC, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DMUBL_FMC_MODEL',
+                               '-I' + os.path.join(ROOT, 'tests/gd32e230'), '-I' + os.path.join(ROOT, 'src'),
+                               os.path.join(ROOT, 'tests/gd32e230_flash_test.c'),
+                               os.path.join(ROOT, 'src/hal/gd32e230/flash.c'), '-o', out])
+        subprocess.check_call([out])

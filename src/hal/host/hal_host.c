@@ -67,7 +67,9 @@ static struct {
     int can_on, can_listen, can_err, app_emulation;
     uint8_t can_node;
     uint32_t can_rate, bus_rate;
+#if MUBL_DRONECAN
     dc_frame_t rxq[64], txq[256];
+#endif
     int rx_head, rx_n, tx_head, tx_n;
     uint32_t app_status_at;
     uint8_t app_tid;

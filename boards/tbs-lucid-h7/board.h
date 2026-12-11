@@ -34,7 +34,7 @@
  *   boots after its delay.  EXTRA_CFLAGS=-DMUBL_USB_STAY=0 gives that behaviour.
  */
 #define MUBL_FAMILY MUBL_FAMILY_H7
-#define MUBL_BOARD_NAME "org.sfwa.mubl.tbs-lucid-h7"
+#define MUBL_BOARD_NAME "ch.e76.mubl.tbs-lucid-h7"
 #ifndef MUBL_BOARD_ID
 #define MUBL_BOARD_ID 5250                       /* AP_HW_TBS_LUCID_H7 */
 #endif

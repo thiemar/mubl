@@ -18,7 +18,7 @@
  * on PB8 (active high).
  */
 #define MUBL_FAMILY MUBL_FAMILY_G4
-#define MUBL_BOARD_NAME "org.sfwa.mubl.matek-mr24-30"
+#define MUBL_BOARD_NAME "ch.e76.mubl.matek-mr24-30"
 #ifndef MUBL_BOARD_ID
 #define MUBL_BOARD_ID 6431
 #endif

@@ -207,6 +207,9 @@ static void execute(serial_t* s, uint8_t op)
     }
     case SET_BAUD:
         if (!ready(s) || word < 1200U) break;
+#ifdef MUBL_SERIAL_MAX_BAUD
+        if (link == MUBL_LINK_SERIAL && word > MUBL_SERIAL_MAX_BAUD) break;
+#endif
         reply(s, NULL, 0, OK);
 #if MUBL_SERIAL
         if (link == MUBL_LINK_SERIAL) {          /* over USB the rate means nothing */
@@ -304,7 +307,10 @@ void serial_start(void)
 {
     instance_start(UART_INST, MUBL_LINK_SERIAL);
     const mubl_request_t* req = mubl_request();
-    const uint32_t baud = req->link == MUBL_LINK_SERIAL && req->uart_baud != 0U ? req->uart_baud : MUBL_SERIAL_BAUD;
+    uint32_t baud = req->link == MUBL_LINK_SERIAL && req->uart_baud != 0U ? req->uart_baud : MUBL_SERIAL_BAUD;
+#ifdef MUBL_SERIAL_MAX_BAUD
+    if (baud < 1200U || baud > MUBL_SERIAL_MAX_BAUD) baud = MUBL_SERIAL_BAUD;
+#endif
     uart_listen(MUBL_LINK_SERIAL, MUBL_SERIAL_PORT, baud);
     mubl_session()->uart_baud = baud;
 }

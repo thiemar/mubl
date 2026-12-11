@@ -3,7 +3,7 @@
  * DroneCAN on PA11/PA12; serial protocol on USART1 (PA9/PA10); SRXL2 single-wire on USART2 (PA2).
  */
 #define MUBL_FAMILY MUBL_FAMILY_F3
-#define MUBL_BOARD_NAME "org.sfwa.mubl.f303"
+#define MUBL_BOARD_NAME "ch.e76.mubl.f303"
 #define MUBL_BOARD_ID 4301
 
 #define MUBL_BL_SIZE (16 * 1024)

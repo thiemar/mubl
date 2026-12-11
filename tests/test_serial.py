@@ -17,11 +17,13 @@ UPLOADER = os.environ.get('UPLOADER_PY', os.path.join(ROOT, '..', 'ardupilot', '
 class Uploader(unittest.TestCase):
     """uploader.py, unmodified, flashes the simulated board over a pseudo-terminal."""
 
-    def run_upload(self, port, old_image=None):
-        exe = build_exe('tests/sim_pty.c', defines={'MUBL_SERIAL_PORT': port})
-        sim = Sim(1)
-        tmp = tempfile.mkdtemp()
-        img = make_image(sim, size=40003, seed=21)
+    def run_upload(self, port, old_image=None, *, geometry=1, sp=0x20004000):
+        exe = build_exe('tests/sim_pty.c', geometry=geometry, defines={'MUBL_SERIAL_PORT': port})
+        sim = Sim(geometry)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        tmp = directory.name
+        img = make_image(sim, size=min(40003, sim.app_size), seed=21, sp=sp)
         apj = os.path.join(tmp, 'app.apj')
         with open(apj, 'w') as f:
             f.write(mubl_image.apj(img, sim.board_id))
@@ -39,12 +41,12 @@ class Uploader(unittest.TestCase):
             env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'tests', 'shim'))
             up = subprocess.run([sys.executable, UPLOADER, '--port', pty, '--no-extf', apj], env=env,
                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
             tail = proc.communicate(timeout=30)[0]
         finally:
             proc.kill()
             proc.stdout.close()
             proc.wait()
-        self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
         self.assertIn('app %08x' % (sim.app_base + 0x401), tail)
         with open(dump, 'rb') as f:
             self.assertEqual(f.read(len(img)), img)
@@ -57,6 +59,10 @@ class Uploader(unittest.TestCase):
 
     def test_upload_dedicated_port(self):
         self.run_upload(1)
+
+    def test_upload_gd32e230(self):
+        out = self.run_upload(0, geometry=4, sp=0x20001800)
+        self.assertIn('family: GD32E230', out)
 
 
 class Protocol(unittest.TestCase):
