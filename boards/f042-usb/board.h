@@ -7,7 +7,7 @@
  * for CAN only once the CRS has locked to a USB host.
  */
 #define MUBL_FAMILY MUBL_FAMILY_F0
-#define MUBL_BOARD_NAME "org.sfwa.mubl.f042-usb"
+#define MUBL_BOARD_NAME "ch.e76.mubl.f042-usb"
 #define MUBL_BOARD_ID 4202
 
 #ifndef MUBL_DRONECAN

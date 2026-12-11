@@ -2,7 +2,7 @@
 
 A small, freestanding C bootloader for STM32 and GD32E230. STM32F0, F3, F4, G4 and H7 boards
 offer **USB**, **serial**, **DroneCAN**, and **Spektrum SRXL2** according to their board configuration.
-The GD32E230 port provides serial updates on the MicoAir MTF-02P. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
+The GD32E230 port provides serial updates over USART0. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
 [sfwa-dronecan](https://github.com/sfwa/dronecan)'s bootloader profile for the standard DroneCAN wire format.
 
 Serial and USB use the **PX4/ArduPilot serial bootloader protocol** so existing tools can be used without modification.
@@ -226,7 +226,7 @@ CRCs, by the instruction counts of the generated loops (not measured):
 | --- | --- | --- |
 | F3, G4, H7 | CRC unit (`MUBL_HW_CRC32`): words fed with each byte's bits reversed, result reversed; about 3 cycles a byte | 16-entry table |
 | F4 | software, 16-entry table (its CRC unit cannot do the reflected CRC-32) | 16-entry table |
-| GD32E230 | software, 16-entry table | unused on MTF-02P |
+| GD32E230 | software, 16-entry table | 16-entry table |
 | F0 | software, bit by bit: about 90 cycles a byte, so about 45 ms for a 24 KB image at 48 MHz | bit by bit |
 
 F0 trades boot time for size: no tables (`MUBL_CRC32_TABLE`, `MUBL_CRC64_TABLE`) and no CRC-unit
@@ -267,7 +267,6 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `f303-usb` | STM32F303CC | USB, serial, SRXL2 | fixed D+ pull-up; no CAN (shared packet memory) |
 | `f405-node` | STM32F405RG | USB, serial, DroneCAN, SRXL2 | sector 0 (16 KiB, 156 B free); AP_Periph and PX4 handoff |
 | `matek-mr24-30` | STM32G431KB (Mateksys mR24-30) | USB, serial | 16 KiB bootloader, 108 KiB app, top 4 KiB config kept; PA/LNA/fan held off |
-| `mtf-02p` | GD32E230x8 (MicoAir MTF-02P) | serial | 8 KiB bootloader, 56 KiB application, 8 KiB SRAM |
 | `g474-node` | STM32G474RE | USB, DroneCAN (CAN FD), serial, SRXL2 | dual-bank 512 KiB flash, 24 MHz crystal |
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
 | `h735-node` | STM32H735 | USB (OTG_HS), DroneCAN over CAN FD, serial | direct SMPS; check against your board |
@@ -289,25 +288,14 @@ switches: `tbs-lucid-h7` keeps its VTX supplies off, as ArduPilot's bootloader d
 A board can also live in the application's repository: `make BOARD=<name> BOARD_DIR=<dir>`
 builds the `board.h` and `board.mk` in `<dir>` (into `build/<name>`, or `BUILD=`).
 
-### MicoAir MTF-02P
+### GD32E230
 
-µBL listens on the board's UART connector at **115200 baud, 8N1**. Connect host RX to PA9
-(USART0 TX), host TX to PA10 (USART0 RX), and share ground. Both pins use AF1. The blue status
-LED is active high on PA2. The bootloader uses the internal 8 MHz oscillator.
-TIMER2 supplies the millisecond clock used for boot and transfer timeouts.
-
-| Region | Start | Size |
-| --- | --- | ---: |
-| Bootloader | `0x08000000` | 8 KiB |
-| Application and its vector table | `0x08002000` | 56 KiB |
-| Native handoff | `0x20000000` | 256 B |
-| Application SRAM | `0x20000100` | 7.75 KiB |
-
-The test board retained independent values in four 2 KiB SRAM banks. The profile uses the
-corresponding x8 configuration of 64 KiB flash. That capacity is inferred from the device
-table. The application must carry a stamped ArduPilot descriptor with project-local board ID
-`6230`. Once µBL is installed, `uploader.py --port <port> firmware.apj` updates the
-application over UART. [GD32E230 datasheet](https://www.gd32mcu.com/data/documents/datasheet/GD32E230xx%20Datasheet_Rev3.1.pdf)
+Keep the board configuration in the device firmware project. Set `FAMILY := gd32e230` in
+`board.mk`. In `board.h`, select `MUBL_FAMILY_GD32E230`, specify the fitted part's flash
+and SRAM layout, and choose the bootloader reservation in whole 1 KiB flash pages. Set
+`MUBL_SERIAL` to 1 and supply both USART0 pins and alternate functions with
+`MUBL_UART0_TX_PIN` and `MUBL_UART0_RX_PIN`. The port uses IRC8M at 8 MHz and TIMER2 for
+boot and transfer timeouts. [GD32E230 datasheet](https://www.gd32mcu.com/data/documents/datasheet/GD32E230xx%20Datasheet_Rev3.1.pdf)
 · [GD32E23x user manual](https://www.gd32mcu.com/data/documents/userManual/GD32E23x_User_Manual_Rev2.6.pdf)
 
 ## Adding a part
@@ -324,7 +312,7 @@ header.  Another vendor needs its own `src/hal/<vendor>` implementing `src/hal/h
 
 ```
 make BOARD=f303-node          # build/f303-node/mubl.{elf,bin,hex}
-make BOARD=mtf-02p            # build/mtf-02p/mubl.{elf,bin,hex}
+make BOARD=my-board BOARD_DIR=../my-firmware/boards/my-board/mubl
 make all-boards
 make test                     # host simulation tests
 make regcheck                 # register definitions against ST CMSIS headers
@@ -372,7 +360,6 @@ call-graph output plus an exception frame; it is an upper bound.
 | f405-node | all four | 16,228 B | 2,672 B | 412 B |
 | g474-node | all four (CAN FD) | 16,636 B | 2,688 B | 816 B |
 | matek-mr24-30 | USB, serial | 9,852 B | 1,168 B | 332 B |
-| mtf-02p | serial | 5,476 B | 640 B | 324 B |
 | h743-node | all four | 16,504 B | 2,720 B | 432 B |
 | h735-node | USB, DroneCAN (CAN FD), serial | 15,488 B | 2,576 B | 816 B |
 | h735g-dk | USB | 8,688 B | 896 B | 308 B |
@@ -399,7 +386,7 @@ USB host that enumerates the device) as a shared library and runs:
 | `test_core.py` | boot policy, every image check, handoff and its CRC, boot-loop counting, ECC faults, the update engine on F0/F4/G4/H7 flash, power loss at every operation (also of raw images with `MUBL_RAW_IMAGES`), `app/mubl_app.h`, the Cortex-M0 divide against native division, the CRC-unit driver against a model of the unit, and boot, update and handoff with that model in the simulation (its clock stops in `hal_deinit`) | |
 | `test_dronecan.py` | allocation, GetNodeInfo, autobaud, `FirmwareUpdater` end to end, AP_Periph and PX4 handoffs, RestartNode, rejected images, a file server lost mid-update, busy with another link | sfwa-dronecan checkout at `../dronecan` (`SFWA_DRONECAN=`) |
 | `test_serial.py` | ArduPilot's `uploader.py` unmodified through a pseudo-terminal; protocol edge cases | `../ardupilot/Tools/scripts/uploader.py` (`UPLOADER_PY=`); a pty (the macOS sandbox denies them) |
-| `test_gd32e230.py` | MTF-02P flash limits, full-sized image, interrupted serial upload, wrong board ID, baud and handoff recovery | |
+| `test_gd32e230.py` | GD32E230 flash limits, full-sized image, interrupted serial upload, wrong board ID, baud and handoff recovery | |
 | `test_srxl2.py` | handshake against Spektrum's reference slave, the update packet with `tools/mubl_srxl2.py` (its protocol class, and its command line through a pseudo-terminal), retries, 400 kbaud (also with answers lost while the device holds the fast rate) | a pty for the command-line test |
 | `test_links.py` | shared ports, baud-rate slicing, priority, exclusive links, handoff-named links, traffic not holding the boot | |
 | `test_usb.py` | µCAN's USB driver tests (`tests/usb_fs_test.c`) against both drivers; enumeration, staying while a host is there and booting when it goes, uploads over USB on F0/F4/H7 flash (also with blocking flash), the UART and USB protocol instances side by side, handoff to USB, re-enumeration; every scenario on the F0/F3 peripheral, the OTG core and the F405's OTG core; `uploader.py` through USB | a pty for `uploader.py` |
@@ -412,17 +399,6 @@ transmission, flash erase and program), as on hardware; some tests always do, an
 half the time.
 
 ### Hardware tests
-
-On the MicoAir MTF-02P, the production startup, UART and timer drivers ran from SRAM.
-At 115200 baud the board received `p`, advanced its millisecond clock across a forced
-16-bit TIMER2 rollover, and replied `mubl uart and timer carry ok`. The fixture links
-only startup, board services and UART. The installed factory firmware is preserved.
-With the SFWA `mtf` loader in a sibling `mtf02p` checkout, reproduce the test with
-
-```sh
-make -C tests/hw/mtf-02p
-../mtf02p/mtf load tests/hw/mtf-02p/build/smoke.elf --send p --expect 'mubl uart and timer carry ok'
-```
 
 `tests/hw/h735g-dk-app` is a test application for the STM32H735G-DK (`make` there gives `.apj`
 files for versions 1 and 2 with `APP_VERSION=`).  It reports on the ST-LINK's virtual COM port what
@@ -462,7 +438,7 @@ DFU loader and started from it:
 ## Limitations
 
 - Complete on-board flash updates have been exercised over USB on the STM32H735G-DK, TBS Lucid H7
-  and Mateksys mR24-30. On the MTF-02P, the flash operations and UART upload are covered by host tests.
+  and Mateksys mR24-30. GD32E230 flash operations and UART uploads are covered by host tests.
 - One CAN interface; no redundant interfaces.  DroneCAN only (no Cyphal).
 - USB: no VBUS sensing (a suspended host counts as gone); full speed only; the device always
   re-enumerates for the application (no live handoff of the USB connection).  The USB models are

@@ -9,7 +9,7 @@
  * on in the bootloader; the user button B1 (PC13, active high) held at reset keeps it running.
  */
 #define MUBL_FAMILY MUBL_FAMILY_H7
-#define MUBL_BOARD_NAME "org.sfwa.mubl.h735g-dk"
+#define MUBL_BOARD_NAME "ch.e76.mubl.h735g-dk"
 #define MUBL_BOARD_ID 7352
 
 #define MUBL_BL_SIZE (128 * 1024)

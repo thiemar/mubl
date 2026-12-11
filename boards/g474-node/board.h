@@ -5,7 +5,7 @@
  * single-wire on USART1 (PA9).
  */
 #define MUBL_FAMILY MUBL_FAMILY_G4
-#define MUBL_BOARD_NAME "org.sfwa.mubl.g474-node"
+#define MUBL_BOARD_NAME "ch.e76.mubl.g474-node"
 #define MUBL_BOARD_ID 6474
 
 #define MUBL_BL_SIZE (20 * 1024)

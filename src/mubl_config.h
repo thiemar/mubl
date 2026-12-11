@@ -17,7 +17,7 @@
 /* ---- Identity ----------------------------------------------------------------------------- */
 
 #ifndef MUBL_BOARD_NAME
-#define MUBL_BOARD_NAME "org.sfwa.mubl"           /* DroneCAN GetNodeInfo name */
+#define MUBL_BOARD_NAME "ch.e76.mubl"           /* DroneCAN GetNodeInfo name */
 #endif
 #ifndef MUBL_BOARD_ID
 #define MUBL_BOARD_ID 0                           /* APJ board ID: serial GET_DEVICE, AP descriptor check */
@@ -275,6 +275,17 @@
 #endif
 /* Boards with a clock-dependent UART ceiling may define MUBL_SERIAL_MAX_BAUD
  * to reject unsupported SET_BAUD requests and fall back on an invalid handoff rate. */
+#if MUBL_FAMILY == MUBL_FAMILY_GD32E230
+#ifndef MUBL_SERIAL_MAX_BAUD
+#define MUBL_SERIAL_MAX_BAUD 1000000U   /* IRC8M, 8x oversampling */
+#endif
+#if MUBL_SERIAL_MAX_BAUD > 1000000U || MUBL_SERIAL_BAUD > MUBL_SERIAL_MAX_BAUD
+#error "GD32E230 USART0 requires a default baud within its configured limit (up to 1 MHz)"
+#endif
+#ifndef MUBL_SERIAL_CHIP_DES
+#define MUBL_SERIAL_CHIP_DES "GD32E230,?"
+#endif
+#endif
 #ifndef MUBL_SERIAL_CHIP_DES
 #define MUBL_SERIAL_CHIP_DES "STM32,?"   /* GET_CHIP_DES: "family,revision" */
 #endif

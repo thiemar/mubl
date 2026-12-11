@@ -32,7 +32,7 @@ SOURCES = ['src/main.c', 'src/update.c', 'src/image.c', 'src/handoff.c', 'src/cr
            'src/uart_mux.c', 'src/proto_dronecan.c', 'src/proto_serial.c', 'src/proto_srxl2.c',
            'src/hal/host/hal_host.c', 'src/hal/usb/usb_cdc.c', 'src/hal/usb/usb_fs.c', 'src/hal/usb/usb_otg.c',
            'src/hal/host/usb_fs_model.c', 'src/hal/host/usb_otg_model.c', 'src/hal/host/usb_host.c']
-HEADERS = ['src/mubl.h', 'src/mubl_config.h', 'src/mubl_defs.h', 'boards/sim/board.h', 'boards/mtf-02p/board.h', 'src/hal/hal.h',
+HEADERS = ['src/mubl.h', 'src/mubl_config.h', 'src/mubl_defs.h', 'boards/sim/board.h', 'tests/gd32e230/board.h', 'src/hal/hal.h',
            'src/links.h', 'src/hal/usb/usb_cdc.h', 'src/hal/usb/usb_fs_regs.h', 'src/hal/usb/usb_otg_regs.h',
            'src/hal/host/usb_model.h', 'src/hal/host/usb_fs_model.h', 'src/hal/host/usb_otg_model.h',
            'src/hal/host/usb_host.h', 'src/hal/host/crc_model.h']

@@ -84,6 +84,7 @@ $(BUILD)/mubl.hex: $(BUILD)/mubl.elf
 BOARDS := $(patsubst boards/%/board.mk,%,$(wildcard boards/*/board.mk))
 all-boards:
 	@for b in $(BOARDS); do $(MAKE) --no-print-directory BOARD=$$b || exit 1; done
+	@$(MAKE) --no-print-directory BOARD=gd32e230-test BOARD_DIR=tests/gd32e230
 
 # Host simulation tests (Python 3, a C compiler; tests/README.md lists what each needs).
 test:

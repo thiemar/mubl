@@ -499,7 +499,7 @@ class GD32Flash(unittest.TestCase):
         out = os.path.join(BUILD, 'gd32e230_flash_test')
         os.makedirs(BUILD, exist_ok=True)
         subprocess.check_call([CC, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DMUBL_FMC_MODEL',
-                               '-I' + os.path.join(ROOT, 'boards/mtf-02p'), '-I' + os.path.join(ROOT, 'src'),
+                               '-I' + os.path.join(ROOT, 'tests/gd32e230'), '-I' + os.path.join(ROOT, 'src'),
                                os.path.join(ROOT, 'tests/gd32e230_flash_test.c'),
                                os.path.join(ROOT, 'src/hal/gd32e230/flash.c'), '-o', out])
         subprocess.check_call([out])

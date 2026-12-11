@@ -23,7 +23,7 @@ class Uploader(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         tmp = directory.name
-        img = make_image(sim, size=40003, seed=21, sp=sp)
+        img = make_image(sim, size=min(40003, sim.app_size - 1), seed=21, sp=sp)
         apj = os.path.join(tmp, 'app.apj')
         with open(apj, 'w') as f:
             f.write(mubl_image.apj(img, sim.board_id))
@@ -60,8 +60,8 @@ class Uploader(unittest.TestCase):
     def test_upload_dedicated_port(self):
         self.run_upload(1)
 
-    def test_upload_mtf02p(self):
-        out = self.run_upload(0, geometry=4, sp=0x20002000)
+    def test_upload_gd32e230(self):
+        out = self.run_upload(0, geometry=4, sp=0x20001800)
         self.assertIn('family: GD32E230', out)
 
 

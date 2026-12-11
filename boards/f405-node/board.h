@@ -4,7 +4,7 @@
  * not sensed); SRXL2 single-wire on USART3 (PB10).  The bootloader is sector 0 (16 KiB); the application starts at sector 1.
  */
 #define MUBL_FAMILY MUBL_FAMILY_F4
-#define MUBL_BOARD_NAME "org.sfwa.mubl.f405"
+#define MUBL_BOARD_NAME "ch.e76.mubl.f405"
 #define MUBL_BOARD_ID 4501
 
 #define MUBL_BL_SIZE (16 * 1024)

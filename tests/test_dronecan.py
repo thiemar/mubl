@@ -86,7 +86,7 @@ class DroneCAN(unittest.TestCase):
         nid = self.sim.node_id()
         self.assertTrue(self.run_until(lambda: self.monitor.exists(nid) and self.monitor.get(nid).info, 5, [s]))
         info = self.monitor.get(nid).info
-        self.assertEqual(info.name.decode(), 'org.sfwa.mubl.sim')
+        self.assertEqual(info.name.decode(), 'ch.e76.mubl.sim')
         self.assertEqual((info.software_version.major, info.software_version.minor), (3, 7))
         self.assertEqual(info.software_version.vcs_commit, 0xdeadbeef)
         crc1, crc2 = struct.unpack_from('<II', img, 0x200 + 8)
