@@ -23,7 +23,7 @@ class Uploader(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         tmp = directory.name
-        img = make_image(sim, size=min(40003, sim.app_size - 1), seed=21, sp=sp)
+        img = make_image(sim, size=min(40003, sim.app_size), seed=21, sp=sp)
         apj = os.path.join(tmp, 'app.apj')
         with open(apj, 'w') as f:
             f.write(mubl_image.apj(img, sim.board_id))
@@ -41,12 +41,12 @@ class Uploader(unittest.TestCase):
             env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'tests', 'shim'))
             up = subprocess.run([sys.executable, UPLOADER, '--port', pty, '--no-extf', apj], env=env,
                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
             tail = proc.communicate(timeout=30)[0]
         finally:
             proc.kill()
             proc.stdout.close()
             proc.wait()
-        self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
         self.assertIn('app %08x' % (sim.app_base + 0x401), tail)
         with open(dump, 'rb') as f:
             self.assertEqual(f.read(len(img)), img)
