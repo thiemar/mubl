@@ -1,6 +1,6 @@
 /*
- * Hardware abstraction.  One implementation per MCU family (src/hal/stm32) plus the host
- * simulation (src/hal/host).  Everything is polled; the only interrupt is the millisecond tick.
+ * Hardware abstraction for the STM32 and GD32E230 ports and the host simulation.
+ * Links are polled. Each family supplies a millisecond timebase.
  */
 #ifndef MUBL_HAL_H
 #define MUBL_HAL_H

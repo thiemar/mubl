@@ -56,7 +56,7 @@
 #ifndef MUBL_FLASH_GRANULE
 #if MUBL_FAMILY == MUBL_FAMILY_F0 || MUBL_FAMILY == MUBL_FAMILY_F3
 #define MUBL_FLASH_GRANULE 2
-#elif MUBL_FAMILY == MUBL_FAMILY_F4
+#elif MUBL_FAMILY == MUBL_FAMILY_F4 || MUBL_FAMILY == MUBL_FAMILY_GD32E230
 #define MUBL_FLASH_GRANULE 4
 #elif MUBL_FAMILY == MUBL_FAMILY_G4
 #define MUBL_FLASH_GRANULE 8
@@ -273,6 +273,8 @@
 #ifndef MUBL_SERIAL_BAUD
 #define MUBL_SERIAL_BAUD 115200
 #endif
+/* Boards with a clock-dependent UART ceiling may define MUBL_SERIAL_MAX_BAUD
+ * to reject unsupported SET_BAUD requests and fall back on an invalid handoff rate. */
 #ifndef MUBL_SERIAL_CHIP_DES
 #define MUBL_SERIAL_CHIP_DES "STM32,?"   /* GET_CHIP_DES: "family,revision" */
 #endif

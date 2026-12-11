@@ -4,15 +4,21 @@
  *   1  STM32F4-like: 16/64/128 KiB sectors, word programming
  *   2  STM32H7-like: 128 KiB sectors, 32-byte ECC flash words
  *   3  STM32G4-like: 2 KiB pages, 8-byte ECC double words
+ *   4  MTF-02P board configuration: GD32E230, 1 KiB pages, word programming
  * Tests rebuild the library with other -D settings (priority, exclusive links, ...).
  */
 #define MUBL_SIM 1
-#define MUBL_FAMILY MUBL_FAMILY_HOST
 
 #ifndef SIM_GEOMETRY
 #define SIM_GEOMETRY 1
 #endif
 
+#if SIM_GEOMETRY == 4
+#include "../mtf-02p/board.h"
+#define SIM_FLASH_SIZE (MUBL_BL_SIZE + MUBL_APP_SIZE)
+#define SIM_SECTOR 1024U
+#else
+#define MUBL_FAMILY MUBL_FAMILY_HOST
 #if SIM_GEOMETRY == 0
 #define MUBL_FLASH_GRANULE 2
 #define MUBL_FLASH_ECC 0
@@ -83,3 +89,5 @@
 #ifndef MUBL_MAX_BOOT_ATTEMPTS
 #define MUBL_MAX_BOOT_ATTEMPTS 3
 #endif
+
+#endif /* SIM_GEOMETRY == 4 */

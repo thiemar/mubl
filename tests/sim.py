@@ -32,16 +32,20 @@ SOURCES = ['src/main.c', 'src/update.c', 'src/image.c', 'src/handoff.c', 'src/cr
            'src/uart_mux.c', 'src/proto_dronecan.c', 'src/proto_serial.c', 'src/proto_srxl2.c',
            'src/hal/host/hal_host.c', 'src/hal/usb/usb_cdc.c', 'src/hal/usb/usb_fs.c', 'src/hal/usb/usb_otg.c',
            'src/hal/host/usb_fs_model.c', 'src/hal/host/usb_otg_model.c', 'src/hal/host/usb_host.c']
-HEADERS = ['src/mubl.h', 'src/mubl_config.h', 'src/mubl_defs.h', 'boards/sim/board.h', 'src/hal/hal.h',
+HEADERS = ['src/mubl.h', 'src/mubl_config.h', 'src/mubl_defs.h', 'boards/sim/board.h', 'boards/mtf-02p/board.h', 'src/hal/hal.h',
            'src/links.h', 'src/hal/usb/usb_cdc.h', 'src/hal/usb/usb_fs_regs.h', 'src/hal/usb/usb_otg_regs.h',
            'src/hal/host/usb_model.h', 'src/hal/host/usb_fs_model.h', 'src/hal/host/usb_otg_model.h',
            'src/hal/host/usb_host.h', 'src/hal/host/crc_model.h']
 
 
+def frame_sources(geometry, frame):
+    return [] if geometry == 4 else ['src/dronecan/%s/dronecan.c' % frame]
+
+
 def build(geometry=1, defines=None, frame='classic'):
     defines = dict(defines or {})
     flags = ['-DSIM_GEOMETRY=%d' % geometry] + ['-D%s=%s' % kv for kv in sorted(defines.items())]
-    sources = SOURCES + ['src/dronecan/%s/dronecan.c' % frame]
+    sources = SOURCES + frame_sources(geometry, frame)
     if defines.get('MUBL_HW_CRC32'):
         # The CRC unit's driver against a model of the unit, whose clock follows hal_init/hal_deinit
         sources += ['src/hal/stm32/crc_hw.c', 'src/hal/host/crc_model.c']
@@ -64,7 +68,7 @@ def build(geometry=1, defines=None, frame='classic'):
 def build_exe(main, geometry=1, defines=None, extra=()):
     """An executable of the simulation plus `main` (e.g. tests/sim_pty.c)."""
     lib_flags = ['-DSIM_GEOMETRY=%d' % geometry] + ['-D%s=%s' % kv for kv in sorted((defines or {}).items())]
-    sources = SOURCES + ['src/dronecan/classic/dronecan.c', main] + list(extra)
+    sources = SOURCES + frame_sources(geometry, 'classic') + [main] + list(extra)
     digest = hashlib.sha1(' '.join(lib_flags + sources).encode()).hexdigest()[:10]
     out = os.path.join(BUILD, os.path.splitext(os.path.basename(main))[0] + '_' + digest)
     stamp = max(os.path.getmtime(os.path.join(ROOT, p)) for p in sources + HEADERS)
