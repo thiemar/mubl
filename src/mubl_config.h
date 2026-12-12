@@ -38,6 +38,12 @@
 #define MUBL_VERSION_MINOR 1
 #endif
 
+/* ---- Architecture ------------------------------------------------------------------------- */
+
+/* RISC-V (SG2002): an image starts with its initial SP and entry address as 32-bit words, like a
+ * Cortex-M vector table, but the entry is not a Thumb address (bit 0 clear). */
+#define MUBL_RISCV (MUBL_FAMILY == MUBL_FAMILY_SG2002)
+
 /* ---- Memory map --------------------------------------------------------------------------- */
 
 #ifndef MUBL_FLASH_BASE
@@ -62,6 +68,8 @@
 #define MUBL_FLASH_GRANULE 8
 #elif MUBL_FAMILY == MUBL_FAMILY_H7
 #define MUBL_FLASH_GRANULE 32
+#elif MUBL_FAMILY == MUBL_FAMILY_SG2002
+#define MUBL_FLASH_GRANULE 8                      /* SRAM: 64-bit stores */
 #else
 #error "MUBL_FLASH_GRANULE is not known for this family"
 #endif
@@ -314,7 +322,8 @@
  * MUBL_USB_DP_PIN (with their alternate function), and MUBL_USB_PULLUP_PIN where D+ is pulled up
  * by an external switch (driven to MUBL_USB_PULLUP_LEVEL to attach). */
 #ifndef MUBL_USB_OTG_CORE
-#define MUBL_USB_OTG_CORE (MUBL_FAMILY == MUBL_FAMILY_F4 || MUBL_FAMILY == MUBL_FAMILY_H7)  /* else the F0/F3 one */
+#define MUBL_USB_OTG_CORE (MUBL_FAMILY == MUBL_FAMILY_F4 || MUBL_FAMILY == MUBL_FAMILY_H7 || \
+                           MUBL_FAMILY == MUBL_FAMILY_SG2002)  /* else the F0/F3 one */
 #endif
 #ifndef MUBL_USB_STAY
 #define MUBL_USB_STAY 1               /* 0: USB is like a UART: boot after the delay unless used */

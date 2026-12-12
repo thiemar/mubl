@@ -27,6 +27,7 @@ SECTIONS
     .text : {
         *(.text*)
         *(.rodata*)
+        *(.srodata*)
         . = ALIGN(4);
     } > FLASH
     .ARM.exidx : { *(.ARM.exidx*) } > FLASH
@@ -35,6 +36,7 @@ SECTIONS
         . = ALIGN(4);
         _sdata = .;
         *(.data*)
+        *(.sdata*)
         . = ALIGN(4);
         _edata = .;
     } > RAM AT > FLASH
@@ -42,12 +44,20 @@ SECTIONS
         . = ALIGN(4);
         _sbss = .;
         *(.bss*)
+        *(.sbss*)
         *(COMMON)
         . = ALIGN(4);
         _ebss = .;
     } > RAM
-    /DISCARD/ : { *(.ARM.attributes) *(.comment) }
+    /DISCARD/ : { *(.ARM.attributes) *(.riscv.attributes) *(.comment) *(.eh_frame*) }
 }
 
 ASSERT(_estack - _ebss >= MUBL_MIN_STACK, "less than MUBL_MIN_STACK bytes left for the stack")
 ASSERT(MUBL_APP_BASE == MUBL_FLASH_BASE + MUBL_BL_SIZE, "the application must follow the bootloader")
+#if MUBL_RISCV
+/* SG2002: the big core's park block (stack and job queue) lies outside µBL and the application. */
+ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_RAM_BASE + MUBL_RAM_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_RAM_BASE,
+       "the park block overlaps the RAM")
+ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_APP_BASE + MUBL_APP_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_FLASH_BASE,
+       "the park block overlaps the bootloader or application")
+#endif

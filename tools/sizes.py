@@ -44,10 +44,10 @@ def make(board, build, extra='', callgraph=False):
     subprocess.check_output(args, cwd=ROOT, stderr=subprocess.STDOUT)
 
 
-def size(build):
-    tool = os.path.join(ROOT, '..', 'toolchains', 'arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi',
-                        'bin', 'arm-none-eabi-size')
-    tool = tool if os.path.exists(tool) else 'arm-none-eabi-size'
+def size(board, build):
+    """The board's own size tool (the Makefile picks the toolchain by family)."""
+    tool = subprocess.check_output(['make', '-s', '--no-print-directory', 'BOARD=' + board, 'print-SIZE'],
+                                   cwd=ROOT).decode().strip()
     out = subprocess.check_output([tool, os.path.join(ROOT, build, 'mubl.elf')]).decode().splitlines()[1].split()
     text, data, bss = (int(x) for x in out[:3])
     return text + data, data + bss
@@ -109,13 +109,13 @@ def main():
     rows = []
     for b in boards():
         make(b, 'build/sizes/' + b)
-        flash, ram = size('build/sizes/' + b)
+        flash, ram = size(b, 'build/sizes/' + b)
         make(b, 'build/sizes/' + b + '-cg', callgraph=True)
         rows.append((b, 'as configured', flash, ram, stack('build/sizes/' + b + '-cg')))
     for b, name, flags in VARIANTS:
         tag = re.sub(r'\W+', '-', name)
         make(b, 'build/sizes/%s-%s' % (b, tag), flags)
-        flash, ram = size('build/sizes/%s-%s' % (b, tag))
+        flash, ram = size(b, 'build/sizes/%s-%s' % (b, tag))
         make(b, 'build/sizes/%s-%s-cg' % (b, tag), flags, callgraph=True)
         rows.append((b, name, flash, ram, stack('build/sizes/%s-%s-cg' % (b, tag))))
     print('| Board | Links | Flash | RAM | Stack (bound) |')

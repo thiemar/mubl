@@ -1,5 +1,5 @@
 /*
- * Hardware abstraction for the STM32 and GD32E230 ports and the host simulation.
+ * Hardware abstraction for the STM32, GD32E230 and SG2002 ports and the host simulation.
  * Links are polled. Each family supplies a millisecond timebase.
  */
 #ifndef MUBL_HAL_H

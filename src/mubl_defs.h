@@ -13,6 +13,7 @@
 #define MUBL_FAMILY_G4 5        /* STM32G4: Cortex-M4, FDCAN, USART v2, 2-4 KiB pages, 64-bit ECC double words */
 #define MUBL_FAMILY_H7 7        /* STM32H7: Cortex-M7, FDCAN, USART v2, 128 KiB sectors, 256-bit ECC words */
 #define MUBL_FAMILY_GD32E230 8  /* GigaDevice Cortex-M23: 1 KiB pages, 32-bit programming */
+#define MUBL_FAMILY_SG2002 20   /* Sophgo SG2002: two RISC-V C906 cores, no flash: the "flash" is SRAM */
 
 /* Links.  A board lists the ones it has, highest priority first, in MUBL_LINK_PRIORITY. */
 #define MUBL_LINK_DRONECAN 1
@@ -31,5 +32,15 @@
 #define MUBL_PIN_PORT(p) (((p) >> 8) & 0xFu)
 #define MUBL_PIN_NUM(p) (((p) >> 4) & 0xFu)
 #define MUBL_PIN_AF(p) ((p) & 0xFu)
+
+/* SG2002 pins: GPIO port and pin (0-31), and the pad's PINMUX register offset with the function
+ * that makes it that GPIO (from the pin table of the chip's datasheet).  MUBL_SG_PIN('A', 14, 0x38, 3)
+ * is GPIOA14 on the pad whose mux register is PINMUX + 0x38, function 3. */
+#define MUBL_SG_PIN(port, pin, mux, fn) \
+    ((((mux) & 0xFFFu) << 16) | (((fn) & 7u) << 12) | ((((port) - 'A') & 0xFu) << 8) | ((pin) & 31u))
+#define MUBL_SG_PIN_PORT(p) (((p) >> 8) & 0xFu)
+#define MUBL_SG_PIN_NUM(p) ((p) & 31u)
+#define MUBL_SG_PIN_MUX(p) (((p) >> 16) & 0xFFFu)
+#define MUBL_SG_PIN_FN(p) (((p) >> 12) & 7u)
 
 #endif /* MUBL_DEFS_H */

@@ -1,8 +1,9 @@
 # µBL
 
-A small, freestanding C bootloader for STM32 and GD32E230. STM32F0, F3, F4, G4 and H7 boards
+A small, freestanding C bootloader for STM32, GD32E230 and the Sophgo SG2002. STM32F0, F3, F4, G4 and H7 boards
 offer **USB**, **serial**, **DroneCAN**, and **Spektrum SRXL2** according to their board configuration.
-The GD32E230 port provides serial updates over USART0. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
+The GD32E230 port provides serial updates over USART0, and the SG2002 port (RISC-V, running from SRAM:
+see [SG2002](#sg2002)) updates over USB. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
 [sfwa-dronecan](https://github.com/sfwa/dronecan)'s bootloader profile for the standard DroneCAN wire format.
 
 Serial and USB use the **PX4/ArduPilot serial bootloader protocol** so existing tools can be used without modification.
@@ -12,8 +13,9 @@ ArduPilot's `uploader.py` over a UART and over simulated USB, sfwa-dronecan's `F
 Spektrum's reference SRXL2 code, µCAN's USB driver tests, power loss injected at every flash
 operation of an update, and sanitizer-checked fuzzing of all four links. The STM32 code builds for every example board and its register definitions are
 checked against ST's CMSIS headers. USB updates have run on the
-STM32H735G-DK (`h735g-dk`), a TBS Lucid H7 (`tbs-lucid-h7`, which boots stock ArduCopter), and a
-Mateksys mR24-30 (`matek-mr24-30`). See [Hardware tests](#hardware-tests) for coverage on each board.
+STM32H735G-DK (`h735g-dk`), a TBS Lucid H7 (`tbs-lucid-h7`, which boots stock ArduCopter), a
+Mateksys mR24-30 (`matek-mr24-30`) and a Sipeed LicheeRV Nano (`licheervnano`, SG2002). See
+[Hardware tests](#hardware-tests) for coverage on each board.
 
 ## Contents
 
@@ -22,7 +24,7 @@ Mateksys mR24-30 (`matek-mr24-30`). See [Hardware tests](#hardware-tests) for co
 - [Updating safely](#updating-safely)
 - [DroneCAN](#dronecan) · [Serial](#serial) · [USB](#usb) · [SRXL2](#srxl2)
 - [Images](#images) · [Handoff](#handoff)
-- [Boards and configuration](#boards-and-configuration) · [Adding a part](#adding-a-part)
+- [Boards and configuration](#boards-and-configuration) · [Adding a part](#adding-a-part) · [SG2002](#sg2002)
 - [Building](#building) · [Bring-up](#bring-up-on-a-new-board) · [Size](#size) · [Testing](#testing) · [Limitations](#limitations)
 
 ## How it boots
@@ -256,7 +258,7 @@ direction and cleared as soon as it is read, so a later reset cannot replay it.
 
 ## Boards and configuration
 
-A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f4|g4|h7|gd32e230`, optionally `CAN_FD := 1`).
+A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f4|g4|h7|gd32e230|sg2002`, optionally `CAN_FD := 1`).
 
 | Board | Part | Links | Notes |
 | --- | --- | --- | --- |
@@ -271,6 +273,7 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
 | `h735-node` | STM32H735 | USB (OTG_HS), DroneCAN over CAN FD, serial | direct SMPS; check against your board |
 | `h735g-dk` | STM32H735IG (ST STM32H735G-DK) | USB (OTG_HS) | direct SMPS; LED1, user button |
+| `licheervnano` | Sophgo SG2002 (Sipeed LicheeRV Nano) | USB | runs from SRAM on the small C906: 32 KiB bootloader, 160 KiB app, 60 KiB RAM; builds `fip.bin` ([SG2002](#sg2002)) |
 | `tbs-lucid-h7` | STM32H743 (TBS Lucid H7) | USB (OTG_FS), DroneCAN (FDCAN1), serial (UART7) | ArduPilot layout and board ID (variants by `MUBL_BOARD_ID`); parameter sectors kept; boots images without a descriptor (`MUBL_RAW_IMAGES`) |
 
 The settings and their defaults are in [src/mubl_config.h](src/mubl_config.h).  The ones every
@@ -308,10 +311,52 @@ double words with ECC; H7A3/B0 use 128-bit words and 8 KiB sectors).  bxCAN, FDC
 GPIO are shared.  Add the part to `tests/regcheck/run.py` so its registers are checked against ST's
 header.  Another vendor needs its own `src/hal/<vendor>` implementing `src/hal/hal.h`.
 
+## SG2002
+
+The Sophgo SG2002 (`boards/licheervnano`, `src/hal/sg2002`) has two RISC-V C906 cores and no
+flash.  µBL runs from the 256 KiB TPU SRAM and does not set up the DDR, so it and its
+applications use on-chip memory only.
+
+- **Boot.**  µBL is BL2 of `fip.bin` (`build/<board>/fip.bin`, made by `tools/sg2002_fip.py`).  The
+  boot ROM loads it into SRAM at 0x0C000000 from the micro-SD card, or, with no card, over USB:
+  the ROM's download mode enumerates as 3346:1000 ("USB Com Port"), and
+  `tools/sg2002_usb_boot.py build/licheervnano/fip.bin` feeds it.  µBL starts on the big C906, sets
+  the clocks (Sophgo's normal-drive point: big C906 850 MHz, small C906 594 MHz, both measured),
+  starts the small C906 and runs there; the big core waits in µBL's park block for jobs an
+  application can give it (`app/mubl_sg2002.h`).  µBL writes no eFuses (Sophgo's FSBL, which it
+  replaces as BL2, does on every boot: `lock_efuse_chipsn`).
+- **Memory.**  32 KiB µBL at 0x0C000000, 160 KiB application at 0x0C008000, 60 KiB RAM at
+  0x0C030000 (handoff block, then µBL's data and stack, or the application's), 4 KiB park block at
+  0x0C03F000 (the big core's job queue and stack).
+- **The "flash" is SRAM.**  An erase fills with 0xFF and programming stores 8 bytes at a time.  An
+  application survives a restart of µBL (`hal_reset` resets the small core alone) but not a chip
+  reset, after which the ROM loads `fip.bin` again; to keep one, put it in `fip.bin` after µBL
+  (`tools/sg2002_fip.py make -o fip.bin --bl2 mubl.bin --app app.bin`, or µcore's
+  `COMBINED_IMAGE`).
+- **Images.**  The first two words are the initial stack pointer and the entry address, then the
+  descriptor at offset 8; µBL checks that both point into the application's RAM and image.  The
+  application starts on the small core in machine mode with interrupts off, the instruction cache
+  on and the data cache off (so memory shared with the big core needs no cache maintenance).
+- **USB.**  The SoC's DWC2 OTG core (4.20a, its own PHY), polled, through `usb_otg.c`; 0483:5740
+  with the board's product string, as on the STM32 boards, and the same stay rule: with a host
+  attached µBL stays after any reset until the host sends BOOT.  `uploader.py` identifies the board
+  as 2002 with 160 KiB.
+- **Watchdog.**  Watchdog 0 with `TOP_SYS_CTRL` bit 2 set resets the whole chip on a timeout: the
+  ROM starts again and loads `fip.bin` (measured).
+- **C906 stores.**  A store can stay in its core's store buffer indefinitely (measured: 0.2 s and
+  more), so every store the other core must see is followed by a fence, not only preceded by one.
+
+To bring one up: with no card in, plug the board in and run
+`python3 tools/sg2002_usb_boot.py build/licheervnano/fip.bin`; µBL enumerates as "LicheeRV Nano
+muBL" and stays, and `uploader.py --port <port> app.apj` loads and starts an application.  The ROM
+reads `fip.bin` from the card's FAT boot partition, as on Sipeed's card; booting µBL that way has
+not been tried.
+
 ## Building
 
 ```
 make BOARD=f303-node          # build/f303-node/mubl.{elf,bin,hex}
+make BOARD=licheervnano       # build/licheervnano/mubl.{elf,bin} and fip.bin (SG2002)
 make BOARD=my-board BOARD_DIR=../my-firmware/boards/my-board/mubl
 make all-boards
 make test                     # host simulation tests
@@ -320,7 +365,9 @@ make sizes                    # flash, RAM and stack per board
 ```
 
 The Makefile uses the Arm GNU Toolchain in `../toolchains` if present, else `arm-none-eabi-gcc` on
-the PATH (`CROSS=` to choose).  Builds use LTO, `-Os`, no C library, and `-Werror`.
+the PATH (`CROSS=` to choose).  The SG2002 needs a RISC-V GCC that targets RV64: Espressif's
+`riscv32-esp-elf` in `../toolchains` if present (µBL needs no library, so its RV32-only libraries
+do not matter), else `riscv64-unknown-elf-`.  Builds use LTO, `-Os`, no C library, and `-Werror`.
 
 ## Bring-up on a new board
 
@@ -435,15 +482,36 @@ DFU loader and started from it:
 - `uploader.py --identify` reports protocol 5, board 6431, 108 KiB (110,592 B, top 4 KiB config
   reserved) and STM32G431 rev 0.
 
+`tests/hw/sg2002-app` is a test application for `licheervnano` with a USB console (product "mubl
+test app"): `i` (handoff, both cores' clocks), `j` and `x` (jobs on the big core, the second
+trapping), `r`, `b`, and `w` (a watchdog reset of the chip); `make` there gives `build/licheervnano-v1/app.apj`.
+Run on a Sipeed LicheeRV Nano on 2026-12-12, µBL loaded over USB by `sg2002_usb_boot.py`:
+
+- µBL enumerates as "LicheeRV Nano muBL" (0483:5740) and stays; ArduPilot's `uploader.py`
+  identifies board 2002, 160 KiB and an SG2002, then erases, programs, verifies and starts an
+  application (a 23 KiB µcore one; 8 KiB programs in 0.04 s);
+- the test application reports the handoff from USB and the small core at 594.0 MHz; a job on the
+  big core reports 849.9 MHz, and the big core takes a job that traps and runs the next one;
+- `r` restarts µBL alone, which keeps the application and, with the host attached, stays until
+  BOOT; `b` makes it stay with the application's request;
+- watchdog 0 resets the chip into the ROM's USB download mode, and a `fip.bin` holding µBL and an
+  application boots both from there.
+
 ## Limitations
 
 - Complete on-board flash updates have been exercised over USB on the STM32H735G-DK, TBS Lucid H7
-  and Mateksys mR24-30. GD32E230 flash operations and UART uploads are covered by host tests.
+  and Mateksys mR24-30, and uploads into the SG2002's SRAM over USB on a LicheeRV Nano. GD32E230
+  flash operations and UART uploads are covered by host tests.
 - One CAN interface; no redundant interfaces.  DroneCAN only (no Cyphal).
 - USB: no VBUS sensing (a suspended host counts as gone); full speed only; the device always
   re-enumerates for the application (no live handoff of the USB connection).  The USB models are
   written from the reference manuals, not checked against silicon.
 - SRXL2 updates use µBL's own packet; no Spektrum tool speaks it.
 - No signed images and no rollback: an interrupted update leaves the bootloader waiting for another.
+- SG2002: USB only, and no DDR (160 KiB application, 60 KiB RAM).  An uploaded application is
+  lost at a chip reset unless it travels in `fip.bin`.  After a boot from `fip.bin`, `GET_CRC` also
+  covers the SRAM past the image, which the ROM did not clear, so it matches the image only after
+  an erase and program (as `uploader.py` does).  Booting from the SD card and the user key as a hold
+  input are untried.
 - An erase blocks the main loop (up to a few seconds per H7 sector); links are not serviced meanwhile
   (USB control requests from the host wait for it).

@@ -1,6 +1,7 @@
 /*
  * The USB OTG core in device mode (Synopsys DWC2: OTG_FS on F4, OTG_HS or OTG_FS with the embedded
- * full-speed PHY on H7): the device layer of the CDC-ACM port (usb_cdc.h), polled.
+ * full-speed PHY on H7, the high-speed core of the SG2002 run at full speed through its UTMI+ PHY):
+ * the device layer of the CDC-ACM port (usb_cdc.h), polled.
  *
  *  - hal_usb_poll() is the only code that touches the core; its interrupt stays disabled (the
  *    status bits are set whatever the masks).
@@ -33,6 +34,13 @@
 #ifndef STM32_OTG_VBDEN
 #define STM32_OTG_VBDEN 1
 #endif
+#elif MUBL_FAMILY == MUBL_FAMILY_SG2002
+#include "sg2002.h"
+
+static inline uint32_t rd(uint32_t off) { return REG32(USB_OTG + off); }
+static inline void wr(uint32_t off, uint32_t v) { REG32(USB_OTG + off) = v; }
+static bool hw_start(void) { return sg2002_usb_start(); }
+static void hw_stop(void) { sg2002_usb_stop(); }
 #else
 #include "stm32.h"
 
@@ -383,11 +391,30 @@ static void bus_reset(void)
 
 static bool core_init(void)
 {
+#if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
+    /* The UTMI+ PHY's 16-bit interface (as the boot ROM leaves it), device mode forced. */
+    wr(OTG_GUSBCFG, USB_GUSBCFG);
+#else
     set(OTG_GUSBCFG, GUSBCFG_PHYSEL);            /* embedded full-speed PHY */
+#endif
     if (!wait(OTG_GRSTCTL, GRSTCTL_AHBIDL, GRSTCTL_AHBIDL)) return false;
     wr(OTG_GRSTCTL, GRSTCTL_CSRST);
+#if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
+    /* A 4.20a core (GSNPSID 0x4F54420A) does not clear CSRST itself: it sets CSRSTDONE, and the
+     * reset ends when software clears CSRST and acknowledges CSRSTDONE (measured on the board:
+     * waiting for CSRST to clear left the core in reset). */
+    if (!wait(OTG_GRSTCTL, GRSTCTL_CSRSTDONE, GRSTCTL_CSRSTDONE)) return false;
+    wr(OTG_GRSTCTL, (rd(OTG_GRSTCTL) & ~GRSTCTL_CSRST) | GRSTCTL_CSRSTDONE);
+    if (!wait(OTG_GRSTCTL, GRSTCTL_AHBIDL, GRSTCTL_AHBIDL)) return false;
+#else
     if (!wait(OTG_GRSTCTL, GRSTCTL_CSRST, 0)) return false;
+#endif
     hal_delay_us(3);
+#if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
+    /* No GCCFG: the B-session is forced valid in the core (and VBUS in TOP_MISC, hw_start). */
+    set(OTG_GOTGCTL, GOTGCTL_BVALOEN | GOTGCTL_BVALOVAL);
+#define OTG_DSPD DCFG_DSPD_FS_UTMI
+#else
 #if STM32_OTG_VBDEN
     /* No VBUS sensing: the B-session is forced valid. */
     wr(OTG_GCCFG, GCCFG_PWRDWN);
@@ -397,11 +424,13 @@ static bool core_init(void)
 #endif
     wr(OTG_GUSBCFG, (rd(OTG_GUSBCFG) & ~(GUSBCFG_FHMOD | GUSBCFG_TRDT)) | GUSBCFG_FDMOD |
                         (6U << GUSBCFG_TRDT_POS));      /* turnaround for AHB >= 32 MHz */
+#define OTG_DSPD DCFG_DSPD_FS
+#endif
     hal_delay_us(25000);                         /* forcing the mode takes 25 ms */
     for (uint32_t ms = 0; ms < 50U && (rd(OTG_GINTSTS) & GINTSTS_CMOD); ms++) hal_delay_us(1000);
     wr(OTG_DCTL, DCTL_SDIS);                     /* detached while setting up */
     wr(OTG_PCGCCTL, 0);
-    wr(OTG_DCFG, DCFG_DSPD_FS);
+    wr(OTG_DCFG, OTG_DSPD);
     wr(OTG_GRXFSIZ, RX_WORDS);
     wr(OTG_DIEPTXF0, (TX_WORDS << 16) | RX_WORDS);
     for (uint32_t n = 1; n < 4U; n++) wr(OTG_DIEPTXF(n), (TX_WORDS << 16) | (RX_WORDS + TX_WORDS * n));
