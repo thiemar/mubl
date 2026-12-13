@@ -40,8 +40,7 @@
 
 /* ---- Architecture ------------------------------------------------------------------------- */
 
-/* RISC-V (SG2002): an image starts with its initial SP and entry address as 32-bit words, like a
- * Cortex-M vector table, but the entry is not a Thumb address (bit 0 clear). */
+/* RISC-V (SG2002): images begin with 32-bit initial SP and entry address (even; bit 0 clear). */
 #define MUBL_RISCV (MUBL_FAMILY == MUBL_FAMILY_SG2002)
 
 /* ---- Memory map --------------------------------------------------------------------------- */
@@ -69,7 +68,7 @@
 #elif MUBL_FAMILY == MUBL_FAMILY_H7
 #define MUBL_FLASH_GRANULE 32
 #elif MUBL_FAMILY == MUBL_FAMILY_SG2002
-#define MUBL_FLASH_GRANULE 8                      /* SRAM: 64-bit stores */
+#define MUBL_FLASH_GRANULE 8                      /* RAM-backed storage: 64-bit stores */
 #else
 #error "MUBL_FLASH_GRANULE is not known for this family"
 #endif
@@ -292,6 +291,10 @@
 #endif
 #ifndef MUBL_SERIAL_CHIP_DES
 #define MUBL_SERIAL_CHIP_DES "GD32E230,?"
+#endif
+#elif MUBL_FAMILY == MUBL_FAMILY_SG2002
+#ifndef MUBL_SERIAL_CHIP_DES
+#define MUBL_SERIAL_CHIP_DES "SG2002,?"
 #endif
 #endif
 #ifndef MUBL_SERIAL_CHIP_DES

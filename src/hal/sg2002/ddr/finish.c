@@ -19,14 +19,14 @@ static unsigned probe_ddr3(void)
     ddr_write(DDR_BIST + 0x18, 4);
     (void)probe_command(0x40003A00U);
 
-    /* BIST addresses are in units of 16 bytes.  Only a compare at zero detects aliasing. */
+    /* BIST addresses are in 16-byte units; compare at address 0 to detect wrap aliasing. */
     for (unsigned e = 5; e <= 15; e++) {
         ddr_write(DDR_BIST + 0x10, 1U << (e + 16));
         (void)probe_command(0x40003B00U);
         ddr_write(DDR_BIST + 0x10, 0);
         if (probe_command(0x80003A00U) & 8U) return e;
     }
-    return 15;                    /* probe limit, never advertise this as usable */
+    return 15;                    /* probe upper limit; not advertised as usable */
 }
 
 static void map_ddr2(unsigned vendor)
@@ -45,7 +45,7 @@ static void map_ddr2(unsigned vendor)
 
 static void timings_ddr3(unsigned k)
 {
-    /* Columns k = 6..10.  Select by build, independently of the synthesized rate. */
+    /* Columns k = 6..10, selected by compile-time build profile. */
 #if DDR_BUILD == 1600
     static const uint32_t refresh[] = {0x00610024U, 0x0061002CU, 0x00610040U, 0x00610068U, 0x0061008CU};
     static const uint16_t timing[] = {0x903, 0x903, 0x904, 0x905, 0x906};
@@ -64,8 +64,7 @@ static bool timings(const sg2002_ddr_info_t* info, unsigned generation)
 {
     const uint32_t master = ddr_read(DDR_CTL);
     const unsigned w = (master >> 12) & 3U, d = master >> 30;
-    /* The reference shifts the exponent itself.  Guard reserved encodings against
-     * shift underflow.  They have no defined reference timing row. */
+    /* Guard reserved encodings against shift underflow; they have no defined timing row. */
     const unsigned k = w <= 1 && d <= 2 ? (info->size_word >> (1U - w)) >> (2U - d) : 0;
     if (generation == 3) {
         if (k >= 6 && k <= 10) timings_ddr3(k);
@@ -92,8 +91,8 @@ static void monitors(void)
     for (unsigned i = 0; i < 12; i++) ddr_write(base + 0x80U * i, 0x00030001U);
 }
 
-/* SG2002_DDR_OK, SG2002_DDR_GEOMETRY (completed, but no usable timing row) or
- * SG2002_DDR_TEST_FAILED (stopped after the failed final test, monitors not started). */
+/* Returns SG2002_DDR_OK, SG2002_DDR_GEOMETRY (no valid x16 timing row), or
+ * SG2002_DDR_TEST_FAILED (final BIST failed; monitors not started). */
 int ddr_finish(sg2002_ddr_info_t* info, unsigned generation)
 {
     info->size_word = generation == 3 ? probe_ddr3() : generation == 2 ? 6 : 0;

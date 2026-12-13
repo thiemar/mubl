@@ -41,7 +41,7 @@
 #define GUSBCFG_FHMOD (1U << 29)
 #define GUSBCFG_FDMOD (1U << 30)
 #define GRSTCTL_CSRST (1U << 0)
-#define GRSTCTL_CSRSTDONE (1U << 29)       /* cores from 4.20a: the soft reset has finished */
+#define GRSTCTL_CSRSTDONE (1U << 29)       /* DWC2 >= 4.20a: core soft-reset complete */
 #define GRSTCTL_RXFFLSH (1U << 4)
 #define GRSTCTL_TXFFLSH (1U << 5)
 #define GRSTCTL_TXFNUM_POS 6U
@@ -62,7 +62,7 @@
 #define GCCFG_NOVBUSSENS (1U << 21)                /* F405/F407 core */
 #define GCCFG_VBDEN (1U << 21)                     /* F446, H7 core */
 #define DCFG_DSPD_FS 3U                            /* full speed, embedded PHY */
-#define DCFG_DSPD_FS_UTMI 1U                       /* full speed through a high-speed (UTMI+) PHY */
+#define DCFG_DSPD_FS_UTMI 1U                       /* full speed via high-speed UTMI+ PHY */
 #define DCFG_DAD_POS 4U
 #define DCFG_DAD (0x7FU << 4)
 #define DCTL_SDIS (1U << 1)

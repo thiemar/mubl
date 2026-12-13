@@ -1,38 +1,37 @@
 #!/usr/bin/env python3
-"""Boot images (fip.bin) for the Sophgo SG2002 (CV181x) boot ROM, and their checks.
+"""Build and inspect boot images (fip.bin) for the Sophgo SG2002 (CV181x) boot ROM.
 
-    sg2002_fip.py make -o fip.bin --bl2 mubl.bin [--app app.bin]      BL2 only (µBL runs from SRAM)
+    sg2002_fip.py make -o fip.bin --bl2 mubl.bin [--app app.bin]      BL2-only image (µBL in SRAM)
     sg2002_fip.py make -o fip.bin --bl2 fsbl.bin --monitor m.bin --monitor-runaddr 0x80000000
                        [--loader-2nd u.bin | --loader-2nd-stub 0x80100000] [--blcp-2nd b.bin ...]
-    sg2002_fip.py info fip.bin                                        print and check every field
+    sg2002_fip.py info fip.bin                                        inspect and verify fields
 
-The ROM reads param1, then BL2 into TPU SRAM at 0x0C000000 and runs it in machine mode on the big
-C906 (its first word jumps over a 32-byte header).  µBL for the SG2002 (boards/licheervnano) is BL2
-itself and runs from SRAM; --app appends an application image at --app-offset (µBL's
-MUBL_BL_SIZE, 32 KiB by default).  An application linked for the SRAM after µBL runs there; one
-linked for the DDR (the Nano's layout) waits there, in µBL's staging window (160 KiB), and µBL's
-big core copies it to the DDR once training has passed, so that µBL finds it.  On the LicheeRV
-Nano's stock card BL2 is Sophgo's FSBL instead: it initialises DDR, reads param2 and loads the images it names
-through the ROM's loader (from the boot medium, or over USB with sg2002_usb_boot.py), then jumps to
-MONITOR in machine mode.
+The boot ROM reads param1, then loads BL2 into TPU SRAM at 0x0C000000 and executes it in machine
+mode on the big C906 (its first word jumps past a 32-byte header). With µBL as BL2, --app appends
+an application image at --app-offset (default MUBL_BL_SIZE, 32 KiB). Applications linked for SRAM
+run in place; applications linked for DDR (licheervnano) reside in the 160 KiB SRAM staging window
+and are copied to DDR by µBL's big core after DDR training succeeds. On Sipeed's stock SD image,
+BL2 is Sophgo's FSBL, which initializes DDR, reads param2, loads secondary stages via the ROM
+loader, and jumps to MONITOR in machine mode.
 
-Layout (little-endian; images start on 512-byte boundaries, offsets are bytes into fip.bin):
-  param1, 4 KiB at 0  "CVBL01\\n\\0", MAGIC2, PARAM_CKSUM, NAND_INFO[128], NOR_INFO[36],
+Layout (little-endian; images 512-byte aligned; offsets relative to start of fip.bin):
+  param1 (4 KiB at 0) "CVBL01\\n\\0", MAGIC2, PARAM_CKSUM, NAND_INFO[128], NOR_INFO[36],
                       FIP_FLAGS[8], CHIP_CONF_SIZE, BLCP {cksum, size, runaddr, param loadaddr,
                       param size}, BL2 {cksum, size}, BLD_IMG_SIZE, PARAM2_LOADADDR, reserved,
-                      CHIP_CONF[760] ((address, value) writes the ROM makes before BL2), BL_EK[32],
-                      then six 512-byte keys and signatures (zero: secure boot off).
-                      PARAM_CKSUM covers NAND_INFO up to 0x800 (where the signatures start).
-  body1               BLCP (optional) then BL2, each padded to 512 bytes.
-  param2, 4 KiB       "CVLD02\\n\\0", PARAM2_CKSUM (of the rest), reserved, then {cksum, offset,
-                      size, run address} for DDR_PARAM, BLCP_2ND and MONITOR, LOADER_2ND {-, offset,
-                      -, -}, LOADER_2ND_B {-, offset, size, -}, ALIOS_BOOT_SIZE.
-  body2               the images param2 names.
-  LOADER_2ND          starts with a 32-byte header: a jump over it, "BL33", CKSUM (of everything
-                      after the CKSUM field), SIZE, RUNADDR (u64), two reserved words; the FSBL
-                      loads it to RUNADDR and gives RUNADDR + 32 to the monitor as the next stage.
+                      CHIP_CONF[760] ((address, value) ROM register writes before BL2), BL_EK[32],
+                      and six 512-byte key/signature slots (zero when secure boot is disabled).
+                      PARAM_CKSUM covers NAND_INFO through offset 0x800.
+  body1               Optional BLCP followed by BL2, each padded to 512 bytes.
+  param2 (4 KiB)      "CVLD02\\n\\0", PARAM2_CKSUM (over remainder of param2), reserved, then
+                      {cksum, offset, size, runaddr} for DDR_PARAM, BLCP_2ND, and MONITOR,
+                      LOADER_2ND {-, offset, -, -}, LOADER_2ND_B {-, offset, size, -},
+                      ALIOS_BOOT_SIZE.
+  body2               Images referenced by param2.
+  LOADER_2ND          Starts with a 32-byte header: jump over header, "BL33", CKSUM (covering
+                      bytes after CKSUM), SIZE, RUNADDR (u64), and two reserved words; FSBL loads
+                      it to RUNADDR and passes RUNADDR + 32 to MONITOR.
 
-Every check is the ROM's: CRC-16/XMODEM of the bytes, stored as 0xCAFE0000 | crc.
+Checksums use CRC-16/XMODEM stored as 0xCAFE0000 | crc.
 """
 
 import argparse
@@ -66,8 +65,7 @@ PARAM2 = [('MAGIC1', 8), ('PARAM2_CKSUM', 4), ('RESERVED1', 4),
           ('LOADER_2ND_B_SIZE', 4), ('LOADER_2ND_B_RESERVED2', 4), ('ALIOS_BOOT_SIZE', 4),
           ('RESERVED_LAST', PARAM2_SIZE - 0x64)]
 
-# The writes Sophgo's default chip_conf makes (a debug register in AXI SRAM, twice), then the
-# end-of-list marker.
+# Default chip_conf writes matching Sophgo tooling (AXI SRAM debug register + end marker).
 CHIP_CONF_DEFAULT = [(0x0E00000C, 0xA0000001), (0x0E00000C, 0xA0000002), (0xFFFFFFA0, 0xFFFFFFFF)]
 
 
@@ -86,7 +84,7 @@ assert _p2_size == PARAM2_SIZE
 
 
 def check(data):
-    """The ROM's image check: CRC-16/XMODEM (poly 0x1021, init 0) in the low half, 0xCAFE above."""
+    """Compute ROM checksum: 0xCAFE0000 | CRC-16/XMODEM (poly 0x1021, init 0)."""
     return 0xCAFE0000 | binascii.crc_hqx(bytes(data), 0)
 
 
@@ -118,8 +116,7 @@ def chip_conf(writes):
 
 
 def loader_2nd_stub(runaddr):
-    """A LOADER_2ND that only parks the hart (`j .`): the FSBL insists on loading one, and µBL,
-    as the monitor, never jumps to it."""
+    """Return a minimal LOADER_2ND stub (`j .`) to satisfy FSBL when MONITOR never chains to it."""
     jump = 0x0200006f.to_bytes(4, 'little')      # jal x0, +32
     body = 0x0000006f.to_bytes(4, 'little')      # jal x0, 0
     return finish_loader_2nd(jump + LOADER_2ND_MAGIC + bytes(24) + body, runaddr)
@@ -156,8 +153,8 @@ def make_param1(bl2, blcp=b'', blcp_runaddr=BLCP_RUNADDR_DEFAULT, conf=None, par
 
 def make_fip(bl2, blcp=b'', monitor=None, monitor_runaddr=None, loader_2nd=None, blcp_2nd=None,
              blcp_2nd_runaddr=None, ddr_param=None, conf=None):
-    """fip.bin as bytes.  Images are padded to 512 bytes; checks cover the padded images.  With no
-    second-stage image there is no param2 (enough for a BL2 that needs nothing more)."""
+    """Build fip.bin bytes with 512-byte padded images and ROM checksums. Omits param2 when no
+    second-stage image is provided."""
     bl2, blcp = pad(bl2), pad(blcp)
     body1 = blcp + bl2
     second = [x for x in (monitor, loader_2nd, blcp_2nd, ddr_param) if x is not None]
@@ -205,7 +202,7 @@ def make_fip(bl2, blcp=b'', monitor=None, monitor_runaddr=None, loader_2nd=None,
 
 
 def inspect(fip):
-    """Every field and check of a fip.bin: a list of (name, value, problem or None)."""
+    """Validate a fip.bin image and return [(field, summary, error_or_None), ...]."""
     rows = []
 
     def row(name, value, ok=True, why=''):
@@ -260,12 +257,21 @@ def inspect(fip):
             want == got and at + size <= len(fip), 'computed %#010x' % got)
     at = _int(p2, P2, 'LOADER_2ND_LOADADDR')
     if at:
-        hdr = fip[at:at + LOADER_2ND_HEADER]
-        magic = hdr[4:8]
-        cksum, size, runaddr = struct.unpack_from('<IIQ', hdr, 8)
-        got = check(fip[at + 12:at + size])
-        row('LOADER_2ND', 'at %#x magic %r size %#x run %#x entry %#x' % (at, magic, size, runaddr, runaddr + 32),
-            got == cksum and magic in (b'BL33', b'B3MA', b'B3Z4'), 'cksum %#010x computed %#010x' % (cksum, got))
+        if at + LOADER_2ND_HEADER > len(fip):
+            row('LOADER_2ND', 'at %#x' % at, False, 'truncated header (file %#x bytes)' % len(fip))
+        else:
+            hdr = fip[at:at + LOADER_2ND_HEADER]
+            magic = hdr[4:8]
+            cksum, size, runaddr = struct.unpack_from('<IIQ', hdr, 8)
+            if size < LOADER_2ND_HEADER or at + size > len(fip):
+                row('LOADER_2ND', 'at %#x magic %r size %#x run %#x' % (at, magic, size, runaddr),
+                    False, 'invalid or truncated size (file %#x bytes)' % len(fip))
+            else:
+                got = check(fip[at + 12:at + size])
+                row('LOADER_2ND', 'at %#x magic %r size %#x run %#x entry %#x' %
+                    (at, magic, size, runaddr, runaddr + 32),
+                    got == cksum and magic in (b'BL33', b'B3MA', b'B3Z4'),
+                    'cksum %#010x computed %#010x' % (cksum, got))
     else:
         row('LOADER_2ND', 'none', False, 'the FSBL panics without one')
     return rows

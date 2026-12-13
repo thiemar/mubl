@@ -1,8 +1,9 @@
 /*
- * SG2002: where the application region is.  It can be in SRAM (always there) or in the DDR
- * (boards/licheervnano), which the big core trains at a cold start while µBL starts on the small
- * core: until training has ended, and for good if it failed, the region is not there and nothing
- * may touch it (park.c, system.c, flash.c).
+ * SG2002 application-region readiness check.
+ *
+ * The application region may reside in SRAM (always accessible) or in DDR (as on licheervnano),
+ * which is initialized asynchronously by the big core on cold boot. Until DDR training succeeds,
+ * accesses to a DDR application region are rejected by park.c, system.c, and flash.c.
  */
 #ifndef MUBL_SG2002_APP_REGION_H
 #define MUBL_SG2002_APP_REGION_H

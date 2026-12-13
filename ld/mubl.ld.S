@@ -54,10 +54,9 @@ SECTIONS
 
 ASSERT(_estack - _ebss >= MUBL_MIN_STACK, "less than MUBL_MIN_STACK bytes left for the stack")
 #if MUBL_RISCV
-/* SG2002: the application follows µBL in the SRAM, or lies in the DDR at 0x80000000 (and one that
- * travels in fip.bin waits in a staging window after µBL until the big core copies it there).  The
- * big core's park block (stack and job queue) lies outside µBL, the application, the staging
- * window and µBL's RAM. */
+/* SG2002: the application resides either in SRAM immediately after µBL or in DDR at >= 0x80000000
+ * (with an optional SRAM staging window for fip.bin). Verify that the big-core park block does not
+ * overlap µBL, RAM, the application region, or the staging window. */
 ASSERT(MUBL_APP_BASE == MUBL_FLASH_BASE + MUBL_BL_SIZE || MUBL_APP_BASE >= 0x80000000,
        "the application must follow the bootloader or lie in the DDR")
 ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_RAM_BASE + MUBL_RAM_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_RAM_BASE,

@@ -1,23 +1,20 @@
 /*
- * Hardware test application for an SG2002 µBL board (LicheeRV Nano).
+ * Hardware test application for SG2002 µBL boards (licheervnano).
  *
- * It runs where µBL starts it: on the small C906, from the board's application region (the DDR on
- * the Nano, the first 2 MiB of which, image and RAM, are its own), interrupts off, data cache off.  It
- * brings up USB with µBL's own driver as a CDC-ACM device with the product string "mubl test app"
- * and answers keys on that port:
- *   i  report: version, board, what the bootloader handed over, uptime, both cores' clocks, and
- *      what the DDR training left in the park block
- *   d  check DDR data and address bits at sparse offsets (temporarily overwrites these words)
- *   D  test the DDR from the big core: every 64-bit word holds a value of its own address, then
- *      its complement (overwrites all of it but this program's own; takes seconds)
- *   V  check, reading only, that the DDR still holds what D left there (after `r`, say)
- *   j  run a job on the big core (µBL's park block): its hart, ISA, clock
- *   x  run a job that traps on the big core, then a good one: the big core must survive the trap
- *   r  detach and restart µBL (the small core alone resets; µBL boots this application again)
- *   b  ask µBL to stay (handoff request, link USB), detach and restart it
- *   w  reset the whole chip with the watchdog: the boot ROM starts again (with no boot medium it
- *      waits in USB download mode for tools/sg2002_usb_boot.py; the SRAM keeps neither µBL nor this)
- * The board's LED (MUBL_LED_PIN) blinks at 1 Hz.  A trap here asks µBL to stay and restarts it.
+ * Executes on the small C906 from the board's application region (first 2 MiB of DDR for image and
+ * RAM on licheervnano) with interrupts and D-cache disabled. Exposes a USB CDC-ACM console
+ * ("mubl test app") accepting single-character commands:
+ *   i  print version, board info, handoff state, uptime, core clocks, and DDR park-block record
+ *   d  sparse DDR address/data check (saves and restores tested words)
+ *   D  full big-core DDR test above application RAM: writes address pattern and complement, then verifies
+ *   V  read-only verification of the pattern left by D (e.g. after a small-core reset `r`)
+ *   j  query big-core CSRs and clock via the park-block job queue
+ *   x  submit a trapping job to the big core followed by a normal job to verify fault recovery
+ *   r  detach USB and reset the small core into µBL
+ *   b  write a USB bootloader-stay handoff request, detach USB, and reset into µBL
+ *   w  trigger a full chip reset via watchdog 0 into the boot ROM
+ *
+ * MUBL_LED_PIN toggles at 1 Hz. Any synchronous trap writes a stay handoff request and resets.
  */
 #include "sg2002.h"
 #include "mubl_app.h"
@@ -42,7 +39,7 @@ static bool have_info;
         v_;                                               \
     })
 
-/* This core's clock in kHz: its cycle counter over 10 ms of the 25 MHz time base. */
+/* Measure this core's clock in kHz against 10 ms of the 25 MHz time CSR. */
 static uint64_t core_khz(void)
 {
     const uint64_t t0 = sg_time();
@@ -77,14 +74,13 @@ static uint64_t big_trap(uint64_t arg)
     return 0;
 }
 
-/* A value for each 64-bit word of the DDR, distinct for every address, and its complement. */
+/* Address-unique 64-bit DDR test word (or its bitwise complement when flip == ~0ULL). */
 static inline uint64_t ddr_pattern(uint64_t i, uint64_t flip)
 {
     return (i * 0x9E3779B97F4A7C15ULL) ^ flip;
 }
 
-/* The DDR the tests may overwrite: all of it but this program, its RAM and its stack (the linker
- * script's TEST_DDR_BASE, past _estack, when this program lives in the DDR). */
+/* Start of DDR region available for destructive tests (above image, RAM, and stack). */
 extern char _test_ddr_base[];
 #define TEST_BASE ((uintptr_t)_test_ddr_base)
 
@@ -95,9 +91,8 @@ static uint64_t test_bytes(void)
     return bytes > skip ? bytes - skip : 0U;
 }
 
-/* Writes every word of the first `bytes` of the test DDR, then reads it all back, once with the
- * pattern and once with its complement.  Returns 0, or the address of the first word that read
- * back wrong (the big core's data cache is off: every access reaches the DDR). */
+/* Write and verify `bytes` of uncached DDR with address pattern and its complement.
+ * Returns 0 on success, or the physical address of the first mismatch. */
 static uint64_t big_ddr_test(uint64_t bytes)
 {
     volatile uint64_t* const ram = (volatile uint64_t*)TEST_BASE;
@@ -113,7 +108,7 @@ static uint64_t big_ddr_test(uint64_t bytes)
     return 0;
 }
 
-/* Reads back what big_ddr_test leaves (its second pass), writing nothing. */
+/* Read-only verification of the complement pass written by big_ddr_test(). */
 static uint64_t big_ddr_verify(uint64_t bytes)
 {
     volatile uint64_t* const ram = (volatile uint64_t*)TEST_BASE;
@@ -215,6 +210,7 @@ static void add_job(const char* what, uint64_t (*job)(uint64_t), uint64_t arg, i
 
 static void report(void)
 {
+    mubl_sg2002_park_sync();
     volatile mubl_sg2002_park_t* p = mubl_sg2002_park();
     add("mubl test app v");
     add_dec(APP_VERSION);
@@ -275,9 +271,7 @@ static void report(void)
     flush_line();
 }
 
-/* Above the program, its RAM and its stack: check each address bit against the base, then the
- * last word.  Save and restore the sampled words, but use this only when nothing else needs the
- * contents. */
+/* Sparse walking-bit address/data check above application RAM; saves and restores tested words. */
 static void ddr_check(void)
 {
     const uint64_t bytes = test_bytes();
@@ -393,7 +387,7 @@ static void rom_reset(void)
     }
 }
 
-/* start.S: a trap on this core.  Stay in µBL rather than boot into the same trap again. */
+/* Small-core trap handler (start.S): request bootloader stay on USB and reset. */
 __attribute__((noreturn, used)) void app_trap(uint64_t mcause, uint64_t mepc, uint64_t mtval)
 {
     (void)mcause;

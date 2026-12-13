@@ -27,8 +27,8 @@ uint32_t ddr_read(uint32_t address);
 void ddr_write(uint32_t address, uint32_t value);
 uint32_t ddr_counter(void);
 #else
-/* C906 M-mode, device regions, D-cache off.  A trailing fence also drains the final
- * store before a terminal loop or a handoff.  Keep exactly one 32-bit access. */
+/* C906 M-mode device-register access with D-cache disabled. The trailing fence orders I/O and
+ * drains pending stores before a halt loop or handoff. Each helper emits a single 32-bit access. */
 static inline void ddr_fence(void)
 {
     __asm__ volatile("fence iorw, iorw" ::: "memory");
@@ -51,7 +51,7 @@ static inline uint32_t ddr_counter(void)
 {
     uintptr_t ticks;
     __asm__ volatile("rdtime %0" : "=r"(ticks) :: "memory");
-    ddr_fence();   /* order the time CSR read before the timer write or next transaction */
+    ddr_fence();   /* order time-CSR read before timer scratch write or next MMIO access */
     return (uint32_t)ticks;
 }
 #endif
@@ -62,12 +62,15 @@ static inline void ddr_update(uint32_t address, uint32_t mask, uint32_t value)
     ddr_write(address, (old & ~mask) | (value & mask));
 }
 
+#define DDR_POLL_LIMIT 10000000U
+
 static inline uint32_t ddr_poll(uint32_t address, uint32_t mask, uint32_t expected)
 {
-    uint32_t value;
-    do {
+    uint32_t value = 0;
+    for (uint32_t tries = 0; tries < DDR_POLL_LIMIT; tries++) {
         value = ddr_read(address);
-    } while ((value & mask) != expected);
+        if ((value & mask) == expected) break;
+    }
     return value;
 }
 

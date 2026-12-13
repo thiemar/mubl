@@ -1,13 +1,15 @@
 /*
- * SG2002 DDR controller, PHY, pin routing and patches.  The vector data and selection rules are
- * compiled from the handoff CSVs.  All tables live in the image, usable before .data and .bss.
+ * SG2002 DDR controller, PHY, pin-routing, and patch register tables.
+ *
+ * Generated from the reference CSV tables into vectors.inc. All tables are read-only so they can
+ * execute before .data and .bss initialization.
  */
 #include "internal.h"
 
 #if DDR_BUILD != 0
 
-/* Each four-byte step indexes a shared pool of 32-bit operands.  Offsets are byte offsets from
- * DDR_PHY, including 0x4000 for the controller.  A zero operation marks the end of a sequence. */
+/* Each 4-byte step indexes the shared 32-bit operand pool. Offsets are relative to DDR_PHY
+ * (0x4000+ targets DDR_CTL). OP_END terminates a sequence. */
 enum { OP_END, OP_W, OP_ADD, OP_MASK };
 struct step {
     uint16_t offset;
@@ -19,7 +21,7 @@ struct setup {
 };
 
 struct route {
-    uint8_t setup, pins;                 /* pins = 0 keeps the PHY's default routing */
+    uint8_t setup, pins;                 /* pins == 0 retains default PHY pin routing */
 };
 
 #include "vectors.inc"
@@ -31,7 +33,7 @@ static void apply(const struct step* s)
         uint32_t value = operands[s->operand];
         if (s->op == OP_ADD) value += ddr_read(addr);
         if (s->op == OP_MASK) {
-            /* All masks are full width, but the read is still required. */
+            /* Full-width mask, but the read-modify-write bus read is required. */
             ddr_update(addr, 0xFFFFFFFFU, value);
         } else {
             ddr_write(addr, value);
@@ -41,7 +43,7 @@ static void apply(const struct step* s)
 
 void ddr_vectors(unsigned vendor, unsigned package)
 {
-    /* The five-bit vendor field selects a row.  Only vendor 12 has a package-specific row. */
+    /* 5-bit vendor selects a route; vendor 12 on package 1 uses slot 32. */
     const struct route r = routes[vendor == 12U && package == 1U ? 32U : vendor];
     const struct setup* s = &setups[r.setup];
 
@@ -61,7 +63,7 @@ void ddr_vectors(unsigned vendor, unsigned package)
     }
     if (s->patches) apply(s->patches);
 #if DDR_BUILD == 1333
-    /* Fixed DDR2 only.  Auto DDR2 leaves these words as the patch set wrote them. */
+    /* Fixed DDR2-1333 only; auto DDR2 retains the patch-table values. */
     ddr_write(DDR_PHY + 0x500U, 0x00001001U);
     ddr_write(DDR_PHY + 0x540U, 0x00001001U);
 #endif

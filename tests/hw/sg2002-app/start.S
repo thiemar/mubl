@@ -1,5 +1,5 @@
-/* The image header µBL checks (initial stack pointer, entry address, 32 bits each), and the entry:
- * µBL has set sp; the application takes the traps, copies .data and clears .bss. */
+/* Two-word µBL image header (initial SP, entry address) and startup routine: installs trap
+ * handler, initializes .data/.bss, and calls main(). */
     .section .image_header, "a"
     .word _estack
     .word reset_handler

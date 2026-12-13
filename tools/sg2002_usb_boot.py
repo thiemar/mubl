@@ -1,29 +1,24 @@
 #!/usr/bin/env python3
-"""Boot a Sophgo SG2002 (CV181x) from its boot ROM's USB download mode.
+"""Load a fip.bin image over the Sophgo SG2002 (CV181x) boot ROM USB download protocol.
 
     sg2002_usb_boot.py fip.bin [--port /dev/cu.usbmodem...] [--until 0483:5740] [--timeout 30]
 
-With no bootable medium (or the download strap) the ROM enumerates as a CDC-ACM port, 3346:1000
-"CVITEK USB Com Port".  This feeds it fip.bin (tools/sg2002_fip.py): first param1, then whatever
-the ROM, and after it the FSBL through the ROM's loader, asks for: each request is a fresh USB
-connection in which the device names the offset and size of fip.bin it wants.  It stops when a
-device of the --until IDs appears (µBL's own USB port), or when the ROM port has gone and nothing
-came back within --timeout seconds.  macOS and Linux; no pyserial.
+With no bootable medium (or download strap asserted), the ROM enumerates as CDC-ACM 3346:1000
+("CVITEK USB Com Port"). This tool sends param1 and then serves subsequent (offset, size) requests
+from the ROM or FSBL, each over a fresh USB connection. It exits once a device matching --until
+appears (default: µBL at 0483:5740), or if the ROM does not reconnect within --timeout seconds.
+Supports macOS and Linux without pyserial.
 
-Protocol (big-endian header, every packet at most 256 bytes):
-  [token, length hi, length lo, address bits 39..0 (5 bytes)] + payload
-    0 DATA  write the payload at load buffer + address        acknowledged
-    1 FLAG  write 4 bytes to the boot-source flag (0x0E000004); "1NGM" = USB download
-    2 BREAK end this connection: the ROM (or FSBL) goes on with what it received
-    3 MAGIC keep the ROM in download mode; the payload's CRC-16/XMODEM must be 0xC283
-                                                              acknowledged
-  Acknowledgement, 16 bytes: [crc hi, crc lo, crc hi, crc lo, 0, 0, token, n, offset (u32 BE),
-  size (u32 BE)]: the CRC-16/XMODEM of the whole packet it answers, and the request of this
-  connection.
+Packet format (big-endian header, max 256 bytes total):
+  [token, length_hi, length_lo, address[39:0] (5 bytes)] + payload
+    0 DATA   Write payload at load_buffer + address (acknowledged)
+    1 FLAG   Write 4 bytes to boot-source flag (0x0E000004); "1NGM" selects USB download
+    2 BREAK  End current transfer session so the ROM/FSBL continues
+    3 MAGIC  Hold ROM in download mode; payload CRC-16/XMODEM must equal 0xC283 (acknowledged)
+  ACK (16 bytes): [crc_hi, crc_lo, crc_hi, crc_lo, 0, 0, token, n, offset (u32 BE), size (u32 BE)]
+  echoing the CRC-16/XMODEM of the received packet and the next (offset, size) request.
 
---report treats requests that lie past the end of fip.bin as data from a program on the board
-(a probe calling the ROM's loader with a value as the offset) and prints them; such requests are
-answered with zeros.
+--report logs requests beyond len(fip) as diagnostic reports and answers them with zeros.
 """
 
 import argparse
@@ -47,7 +42,7 @@ FLAG_ADDRESS = 0x0E000004
 USB_DOWNLOAD = b'1NGM'                                 # 0x4D474E31 little-endian
 FIRST = 0x1000                                         # param1: the ROM's first request
 
-# Any payload whose CRC-16/XMODEM is 0xC283 keeps the ROM in download mode; this one says so.
+# 128-byte MAGIC payload whose CRC-16/XMODEM equals 0xC283 (required by the boot ROM).
 _TEXT = b'uBL SG2002 USB boot: keep the boot ROM in download mode. '
 KEEP = (_TEXT * 3)[:126] + bytes.fromhex('b6f7')
 assert len(KEEP) == 128 and binascii.crc_hqx(KEEP, 0) == 0xC283
@@ -64,13 +59,16 @@ def packet(token, address, payload=b'', length=None):
 
 
 def usb_serial_ports():
-    """[(vid, pid, port)] for the USB serial ports present."""
+    """Return [(vid, pid, device_path)] for attached USB serial ports."""
     found = []
     if sys.platform == 'darwin':
         out = subprocess.run(['ioreg', '-r', '-c', 'IOUSBHostDevice', '-l', '-w0'],
                              capture_output=True, text=True).stdout
         vid = pid = None
         for line in out.splitlines():
+            if '+-o ' in line and 'IOUSBHostDevice' in line:
+                vid = pid = None
+                continue
             m = re.search(r'"(idVendor|idProduct|IOCalloutDevice)" = (\S+)', line)
             if not m:
                 continue
@@ -79,15 +77,17 @@ def usb_serial_ports():
                 vid = int(value)
             elif key == 'idProduct':
                 pid = int(value)
-            else:
+            elif vid is not None and pid is not None:
                 found.append((vid, pid, value.strip('"')))
     else:
         for tty in glob.glob('/sys/class/tty/ttyACM*') + glob.glob('/sys/class/tty/ttyUSB*'):
             dev = os.path.realpath(os.path.join(tty, 'device'))
             for d in (os.path.dirname(dev), os.path.dirname(os.path.dirname(dev))):
                 try:
-                    vid = int(open(os.path.join(d, 'idVendor')).read(), 16)
-                    pid = int(open(os.path.join(d, 'idProduct')).read(), 16)
+                    with open(os.path.join(d, 'idVendor')) as f:
+                        vid = int(f.read(), 16)
+                    with open(os.path.join(d, 'idProduct')) as f:
+                        pid = int(f.read(), 16)
                 except OSError:
                     continue
                 found.append((vid, pid, '/dev/' + os.path.basename(tty)))
@@ -123,7 +123,7 @@ def wait_gone(dev, timeout):
 
 class Port:
     def __init__(self, path, retries=40):
-        for i in range(retries):                     # the node can lag the enumeration
+        for i in range(retries):                     # device node creation may lag USB enumeration
             try:
                 self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
                 break
@@ -173,14 +173,16 @@ class Port:
             r, _, _ = select.select([self.fd], [], [], left)
             if r:
                 try:
-                    out += os.read(self.fd, count - len(out))
+                    chunk = os.read(self.fd, count - len(out))
                 except BlockingIOError:
-                    pass
+                    continue
+                if not chunk:
+                    break
+                out += chunk
         return out
 
     def send(self, pkt, ack=True, timeout=1.0, tries=3):
-        """Send a packet; with ack, wait for the acknowledgement that names it and return the
-        (offset, size) request it carries."""
+        """Send a packet; if ack is True, verify the CRC echo and return the (offset, size) request."""
         reply = b''
         for _ in range(tries):
             self.write(pkt)
@@ -203,8 +205,7 @@ class Port:
             address += len(chunk)
 
     def finish(self):
-        # Neither is acknowledged; the ROM takes one packet per USB transfer, so they are spaced
-        # out rather than sent together (it then misses the BREAK and waits on).
+        # Unacknowledged control packets; space them so the ROM receives each in its own transfer.
         self.send(packet(FLAG, FLAG_ADDRESS, USB_DOWNLOAD, length=12), ack=False)
         time.sleep(0.05)
         self.send(packet(BREAK, NO_ADDRESS, length=0), ack=False)
@@ -212,17 +213,15 @@ class Port:
 
 
 def boot(fip, until, timeout, port=None, report=False, stop=None, once=False, log=print):
-    """Serve fip.bin to the ROM; returns (the port of the first `until` device or None, every
-    (offset, size) request after param1, in order).
+    """Serve fip.bin to the boot ROM and return (matched_until_port_or_None, requests).
 
-    Each USB connection is one step.  WAIT: the ROM is waiting for a host (it gives up and
-    reconnects every few seconds): the magic makes it reconnect in download mode.  PARAM1: it
-    takes the first 4 KiB.  LOAD: from then on every connection is one call of the ROM's loader
-    (the ROM loading BL2, then BL2 loading the rest): the magic's acknowledgement names the part
-    of fip.bin it wants.  An acknowledgement asking for nothing means the board has reset into
-    the ROM's wait (the magic has just put it in download mode again): it is booted again, or
-    with `once` the run ends there.  `stop` ends the run after a request at that offset (a
-    probe's last report)."""
+    State transitions across USB reconnections:
+      wait   -> send MAGIC to keep the ROM in download mode
+      param1 -> transfer the initial 4 KiB param1 block
+      load   -> serve subsequent (offset, size) requests; size == 0 indicates a board reset back
+                into the ROM (restarts from param1 unless `once` is True). If `stop` matches an
+                offset, exit after serving that request.
+    """
     wait, param1, load = 'wait', 'param1', 'load'
     step, requests = wait, []
     while True:

@@ -1,37 +1,36 @@
 /*
- * SG2002 clocks, set once on the big C906 before the small one starts (and before .data and .bss
- * exist: constants and the stack only).  The RTC domain keeps the boot ROM's settings, with which a
- * watchdog timeout resets the chip (measured on the board).
+ * SG2002 clock initialization, executed once on the big C906 before releasing the small core.
+ * Must not reference .data or .bss (uses constants and stack only). RTC-domain settings from the
+ * boot ROM are preserved so watchdog 0 can perform a full chip reset.
  *
- * The operating point is the "normal drive" one of Sophgo's boot code (FSBL plat/cv181x/platform.c,
- * sys_pll_nd for RISC-V), with its register values:
+ * Configures the normal-drive operating point (matching FSBL plat/cv181x/platform.c sys_pll_nd):
  *
- *   PLL      MHz    feeds
- *   FPLL     1500   (as the ROM leaves it) CPU AXI 500, AXI4 (USB, SD, SPI) 300, eMMC 375, PWM 100
- *   MPLL      850   big C906 850
- *   TPLL      850
- *   MIPIMPLL  900   synthesizers of the four below; VIP buses 300
- *   APLL      442.368  audio 24.576
- *   DISPPLL  1188   small C906 594, VIP 594/396/198
- *   CAM0PLL  1188
- *   CAM1PLL  1080   video codec bus 360
+ *   PLL       MHz      Consumers
+ *   FPLL      1500     (ROM default) CPU AXI 500, AXI4 (USB/SD/SPI) 300, eMMC 375, PWM 100
+ *   MPLL       850     big C906 (850 MHz)
+ *   TPLL       850     TPU
+ *   MIPIMPLL   900     fractional synthesizers below; VIP buses 300
+ *   APLL       442.368 audio 24.576
+ *   DISPPLL   1188     small C906 (594 MHz), VIP 594/396/198
+ *   CAM0PLL   1188     camera / video
+ *   CAM1PLL   1080     video codec bus 360
  *
- * UARTs keep the 25 MHz crystal.  The overdrive point (big C906 at 1.05 GHz) needs a higher core
- * voltage, which the board sets (Sophgo's code drives a PWM regulator), so it is not used here.
+ * UART clocks remain on the 25 MHz crystal. The overdrive point (1.05 GHz big C906) requires a
+ * board-specific core voltage increase and is not used.
  *
- * While the PLLs change every peripheral clock runs from the crystal and the CPUs stay on FPLL;
- * then the CPUs move to their own PLLs and everything else leaves the crystal.
+ * Peripheral clocks are bypassed to the 25 MHz crystal while PLLs reprogram (CPUs remain on FPLL),
+ * then switched onto their target PLLs once settled.
  */
 #include "sg2002.h"
 
 #define LOCK_TIMEOUT (TIME_HZ / 500U)            /* 2 ms */
-#define SETTLE (TIME_HZ / 5000U)                 /* 200 µs at least, as Sophgo's code waits */
+#define SETTLE (TIME_HZ / 5000U)                 /* minimum 200 µs PLL settle delay */
 
-/* APLL, DISPPLL, CAM0PLL, CAM1PLL: synthesizer setting (reference from MIPIMPLL) and PLL CSR. */
+/* APLL, DISPPLL, CAM0PLL, CAM1PLL fractional synthesizer and CSR values (sourced from MIPIMPLL). */
 static const uint32_t synth[4] = {614440960U, 610080582U, 610080582U, 615164587U};
 static const uint32_t csr[4] = {0x00128201U, 0x00188101U, 0x00308201U, 0x00168101U};
 
-/* Dividers: [0] out of reset, [3] factor from the register, [9:8] source, [20:16] factor. */
+/* Clock dividers: [0] reset deassert, [3] register divisor enable, [9:8] source, [20:16] divisor. */
 static const struct {
     uint16_t off;
     uint32_t value;
@@ -66,31 +65,33 @@ static bool settled(void)
 void sg2002_clock_init(void)
 {
     REG32(CLK_BYP_0) = 0xFFFFFFFFU;
-    REG32(CLK_BYP_1) = 0x3FU;                    /* bits 6, 7: the C906s, kept off the crystal */
+    REG32(CLK_BYP_1) = 0x3FU;                    /* leave bits 6-7 (C906 cores) on FPLL */
 
     REG32(PLL_G2 + 0x08) = 0x05488101U;          /* MIPIMPLL: 900 MHz */
-    REG32(PLL_G2 + 0x40) = 0x3FU;                /* synthesizers on, from MIPIMPLL / 1 */
+    REG32(PLL_G2 + 0x40) = 0x3FU;                /* enable synthesizers from MIPIMPLL / 1 */
     for (uint32_t i = 0; i < 4U; i++) {
         const uint32_t ctrl = PLL_G2 + 0x50U + 0x10U * i;
         REG32(ctrl + 4U) = synth[i];
-        REG32(ctrl) = (REG32(ctrl) | 1U) & ~(1U << 4);   /* load the setting; not bypassed */
+        REG32(ctrl) = (REG32(ctrl) | 1U) & ~(1U << 4);   /* latch synthesizer setting, disable bypass */
         REG32(PLL_G2 + 0x0CU + 4U * i) = csr[i];
     }
-    REG32(PLL_G2) &= ~0x00011111U;               /* G2 PLLs powered */
+    REG32(PLL_G2) &= ~0x00011111U;               /* power on G2 PLLs */
     REG32(PLL_G6 + 0x08) = 0x00448101U;          /* MPLL: 850 MHz */
     REG32(PLL_G6 + 0x0C) = 0x00448101U;          /* TPLL: 850 MHz */
 
     for (uint32_t i = 0; i < sizeof dividers / sizeof dividers[0]; i++) {
         REG32(CLK_DIV(dividers[i].off)) = dividers[i].value;
     }
-    REG32(PLL_G2 + 0xA0) &= ~(1U << 2);          /* MIPIMPLL / 3 output on */
-    REG32(PLL_G2 + 0xAC) &= ~((1U << 1) | (1U << 2));   /* CAM0PLL / 2 and / 3 outputs on */
+    REG32(PLL_G2 + 0xA0) &= ~(1U << 2);          /* enable MIPIMPLL / 3 output */
+    REG32(PLL_G2 + 0xAC) &= ~((1U << 1) | (1U << 2));   /* enable CAM0PLL / 2 and / 3 outputs */
 
     const uint64_t start = sg_time();
     while (sg_time() - start < SETTLE || (!settled() && sg_time() - start < LOCK_TIMEOUT)) {
     }
 
-    REG32(CLK_SEL_0) = CLK_SEL_C906_0 | CLK_SEL_C906_1;
-    REG32(CLK_BYP_0) = 0;
-    REG32(CLK_BYP_1) = 0;
+    if (settled()) {
+        REG32(CLK_SEL_0) = CLK_SEL_C906_0 | CLK_SEL_C906_1;
+        REG32(CLK_BYP_0) = 0;
+        REG32(CLK_BYP_1) = 0;
+    }
 }

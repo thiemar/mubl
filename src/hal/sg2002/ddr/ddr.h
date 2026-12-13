@@ -1,7 +1,9 @@
 /*
- * SG2002 / CV18xx x16 cold start.  All code, data and stack must be outside DRAM.
- * Call once with DRAM clients quiescent.  Destructive.  µBL calls it on the big core after
- * the system PLLs are set, while µBL runs on the small core (park.c).
+ * SG2002 / CV18xx x16 DDR cold-boot initialization and training.
+ *
+ * All code, data, and stack must reside outside DRAM. Call once with DRAM clients quiescent;
+ * training is destructive. µBL invokes this on the big C906 after system PLL setup while the
+ * small C906 executes µBL (park.c).
  */
 #ifndef SG2002_DDR_H
 #define SG2002_DDR_H
@@ -27,14 +29,14 @@ enum {
     SG2002_DDR_TEST_FAILED = 3  /* a final BIST failed: BIST off, monitors not started */
 };
 
-/* Board entry.  Supply a non-null SRAM result.  A disabled build returns zero with
- * size_word zero.  Status waits have no timeout.  Where the reference halts after a failed
- * final test, this entry returns SG2002_DDR_TEST_FAILED after the same transactions. */
+/* Bootloader entry point. `info` must point to non-null SRAM storage. A disabled build
+ * (DDR_BUILD == 0) returns SG2002_DDR_OK with size_word == 0. Hardware status polls have no
+ * timeout. Unlike sg2002_ddr_init(), a failed final BIST returns SG2002_DDR_TEST_FAILED after
+ * disabling BIST instead of halting permanently. */
 int sg2002_ddr_boot(sg2002_ddr_info_t* info);
 
-/* Reference transaction contract, including synthetic mismatch cases and the permanent halt
- * after a failed final test.  Use the checked entry above in the bootloader.  This entry has
- * no board policy. */
+/* Reference-trace entry point matching FSBL behavior, including synthetic mismatch cases and
+ * permanent halt on final BIST failure. Use sg2002_ddr_boot() in the bootloader. */
 int sg2002_ddr_init(void);
 
 #ifdef __cplusplus

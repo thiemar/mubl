@@ -1,7 +1,9 @@
 /*
- * CV180x / CV181x DDR cold start, x16.  The fixed build determines the tables and
- * training even when detection changes the synthesizer rate.  Nothing here needs
- * initialized .data or .bss, libc or a DRAM-resident parameter block.
+ * CV180x / CV181x x16 DDR cold-boot initialization.
+ *
+ * The compile-time DDR_BUILD profile selects the register tables and training path even if
+ * hardware detection overrides the synthesizer rate. Requires no initialized .data/.bss, C
+ * library, or DRAM-resident parameter block.
  */
 #include "internal.h"
 
@@ -61,7 +63,7 @@ static unsigned memory_type(unsigned vendor)
     return 0;
 }
 
-/* No spread spectrum.  All rates are compile-time choices, so no division helpers. */
+/* No spread spectrum. Rates are compile-time constants to avoid division helpers. */
 static void synth(uint32_t rate)
 {
     static const struct {
@@ -93,7 +95,7 @@ static void start_pll(uint32_t rate, bool ddr3)
     ddr_poll(DDR_PLL + 0x10, 0x8000U, 0x8000U);
 }
 
-/* The hardware samples are significant even with a zero tick request. */
+/* Preserve counter reads and scratch writes even for a zero-tick delay. */
 static void delay_ticks(uint32_t ticks)
 {
     const uint32_t start = ddr_counter();
@@ -110,7 +112,7 @@ static void select_clock(uint32_t rate)
     ddr_write(DDR_PLL + 0x08, 0);
     ddr_update(DDR_PLL + 0x0C, 0x80U, 0);
 
-    /* Only the sixth sample controls the swap.  No intervening read for the write. */
+    /* Only the sixth read controls the swap; write back without an intervening read. */
     for (unsigned i = 0; i < 5; i++) (void)ddr_read(DDR_PLL + 0x4C);
     const uint32_t status = ddr_read(DDR_PLL + 0x4C);
     const uint32_t request = (status >> 8) & 3U;
@@ -204,7 +206,7 @@ static int initialize(sg2002_ddr_info_t* info, bool checked)
     ddr_train(generation == 3);
     const int finished = ddr_finish(info, generation);
     if (finished == SG2002_DDR_TEST_FAILED && !checked) {
-        for (;;) {                    /* the reference stops here for good */
+        for (;;) {                    /* reference behavior: halt permanently on final BIST failure */
         }
     }
     return checked ? finished : SG2002_DDR_OK;

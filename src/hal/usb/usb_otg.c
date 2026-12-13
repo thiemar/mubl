@@ -1,6 +1,6 @@
 /*
  * The USB OTG core in device mode (Synopsys DWC2: OTG_FS on F4, OTG_HS or OTG_FS with the embedded
- * full-speed PHY on H7, the high-speed core of the SG2002 run at full speed through its UTMI+ PHY):
+ * full-speed PHY on H7, and the SG2002 high-speed OTG core in full-speed mode over UTMI+):
  * the device layer of the CDC-ACM port (usb_cdc.h), polled.
  *
  *  - hal_usb_poll() is the only code that touches the core; its interrupt stays disabled (the
@@ -392,7 +392,7 @@ static void bus_reset(void)
 static bool core_init(void)
 {
 #if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
-    /* The UTMI+ PHY's 16-bit interface (as the boot ROM leaves it), device mode forced. */
+    /* 16-bit UTMI+ interface (matching boot ROM setup) with device mode forced. */
     wr(OTG_GUSBCFG, USB_GUSBCFG);
 #else
     set(OTG_GUSBCFG, GUSBCFG_PHYSEL);            /* embedded full-speed PHY */
@@ -400,9 +400,8 @@ static bool core_init(void)
     if (!wait(OTG_GRSTCTL, GRSTCTL_AHBIDL, GRSTCTL_AHBIDL)) return false;
     wr(OTG_GRSTCTL, GRSTCTL_CSRST);
 #if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
-    /* A 4.20a core (GSNPSID 0x4F54420A) does not clear CSRST itself: it sets CSRSTDONE, and the
-     * reset ends when software clears CSRST and acknowledges CSRSTDONE (measured on the board:
-     * waiting for CSRST to clear left the core in reset). */
+    /* DWC2 v4.20a (GSNPSID 0x4F54420A) does not self-clear CSRST; it asserts CSRSTDONE, and
+     * software must clear CSRST and acknowledge CSRSTDONE before waiting for AHBIDL. */
     if (!wait(OTG_GRSTCTL, GRSTCTL_CSRSTDONE, GRSTCTL_CSRSTDONE)) return false;
     wr(OTG_GRSTCTL, (rd(OTG_GRSTCTL) & ~GRSTCTL_CSRST) | GRSTCTL_CSRSTDONE);
     if (!wait(OTG_GRSTCTL, GRSTCTL_AHBIDL, GRSTCTL_AHBIDL)) return false;
@@ -411,8 +410,10 @@ static bool core_init(void)
 #endif
     hal_delay_us(3);
 #if MUBL_FAMILY == MUBL_FAMILY_SG2002 && !defined(MUBL_SIM)
-    /* No GCCFG: the B-session is forced valid in the core (and VBUS in TOP_MISC, hw_start). */
+    /* No GCCFG register on SG2002; force B-session valid here (and VBUS in TOP_MISC via hw_start).
+     * Re-apply GUSBCFG after CSRST so forced device mode and UTMI+ turnaround settings persist. */
     set(OTG_GOTGCTL, GOTGCTL_BVALOEN | GOTGCTL_BVALOVAL);
+    wr(OTG_GUSBCFG, USB_GUSBCFG);
 #define OTG_DSPD DCFG_DSPD_FS_UTMI
 #else
 #if STM32_OTG_VBDEN

@@ -1,11 +1,11 @@
 /*
- * Cold x16 PHY training and destructive tests.  Run from SRAM with no DRAM users.
- * Each training pass owns the ports and low-power controls only for its duration.
+ * Cold-boot x16 PHY training and destructive memory tests. Executes from SRAM with all DRAM
+ * clients idle; each training pass temporarily disables ports and low-power controls.
  */
 #include "internal.h"
 
-/* The test engine also supplies the patterns for PHY-initiated training.  Only standalone
- * tests and read-valid trials issue a software start command and check the BIST result. */
+/* The BIST engine also generates patterns for PHY-initiated training. Only standalone tests and
+ * read-valid sweeps trigger a software start and check the BIST status register. */
 enum pattern {
     PRBS, SRAM_TEST, WRITE_LEVEL, READ_GATE, WRITE_DQ, WRITE_DM, READ_LEVEL
 };
@@ -130,7 +130,7 @@ static void write_mr(uint32_t number, uint16_t payload)
 
 static bool enter_mpr(uint32_t request, bool ddr3)
 {
-    /* Auto must sample the request even when the device turns out to be DDR2. */
+    /* Auto builds sample the MPR request bit even when DDR2 is detected. */
     if (DDR_BUILD == 1333 || (ddr_read(request) & 0x10U) == 0 || !ddr3) return false;
     ddr_update(DDR_CTL + 0x060, 1, 1);
     write_mr(3, (uint16_t)(ddr_read(DDR_CTL + 0x0E0) | 4U));
@@ -217,14 +217,14 @@ static void read_delay(uint32_t value)
 static void sweep_read_valid(void)
 {
     load_pattern(PRBS);
-    /* Both lanes deliberately take their other bits from lane 0. */
+    /* Both lanes intentionally reuse non-delay bits read from lane 0. */
     const uint32_t base = ddr_read(DDR_PHY + 0xB14) & ~0x001F0000U;
     (void)ddr_read(DDR_PHY + 0xB44);
     const uint32_t offset = ddr_read(DDR_PHY + 0x094) & 0xFU;
     for (uint32_t i = 9; i >= 2; i--) {
         read_delay(base | (i << 16));
         if (!bist_passed()) {
-            read_delay(base | ((i + 1U + offset) << 16));
+            read_delay(base | (((i + 1U + offset) & 0x1FU) << 16));
             break;
         }
     }
@@ -271,8 +271,8 @@ void ddr_train(bool ddr3)
     controller_patch(true);
 }
 
-/* After sizing, either failure is fatal: the SRAM test is skipped after a PRBS failure, BIST
- * has already been disabled and the caller starts no monitors. */
+/* Post-sizing final BIST: a PRBS failure skips the SRAM test and leaves BIST disabled without
+ * starting AXI monitors. */
 bool ddr_final_tests(void)
 {
     return test_memory(PRBS) && test_memory(SRAM_TEST);

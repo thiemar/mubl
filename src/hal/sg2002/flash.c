@@ -1,15 +1,14 @@
 /*
- * The SG2002 has no flash: the application region is RAM, "erased" to 0xFF and "programmed" by
- * plain stores (the small core's data cache is off, so they reach the memory at once).
+ * SG2002 volatile application-region storage (RAM-backed flash emulation).
  *
- * On the LicheeRV Nano the region is in the DDR (boards/licheervnano/board.h), where the
- * application also runs.  The big core trains the DDR at a cold start while µBL starts on the
- * small core; until training has ended, and for good if it failed, the region is not there and
- * every erase and program is refused (sg2002_app_ready).  The DDR keeps the application across a
- * restart of the small core (µBL's or the application's) but not across a reset of the chip, which
- * trains it again: an application can travel in fip.bin after µBL (tools/sg2002_fip.py make --app),
- * and the big core copies it from the SRAM to the region before it reports the DDR ready (park.c).
- * A board may keep the region in SRAM instead, where it lasts until the chip resets.
+ * Erasing fills 4 KiB sectors with 0xFF and programming performs 64-bit stores directly to
+ * uncached memory (small-core D-cache is disabled).
+ *
+ * On licheervnano the application region resides in DDR (boards/licheervnano/board.h). Erase and
+ * program calls are rejected until big-core DDR training succeeds (sg2002_app_ready()). DDR
+ * contents survive small-core resets but are lost on a full chip reset; persistent boot images can
+ * be staged in fip.bin (tools/sg2002_fip.py make --app) and copied to DDR on cold boot (park.c).
+ * Boards may alternatively place MUBL_APP_BASE in SRAM.
  */
 #include "sg2002.h"
 #include "app_region.h"

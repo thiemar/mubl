@@ -1,7 +1,6 @@
-# Test application for the SG2002 bootloader board: it runs on the small C906 from the board's
-# application region (the DDR on the LicheeRV Nano), brings up
-# USB with µBL's own driver (product "mubl test app"), measures both cores' clocks and runs jobs on
-# the big core through µBL's park block.
+# Hardware test application for SG2002 µBL boards: executes on the small C906 from the board's
+# application region (DDR on licheervnano), exposes a USB CDC-ACM console ("mubl test app"),
+# measures both core clocks, tests DDR, and submits jobs to the big core via the park block.
 #   make [BOARD=licheervnano] [APP_VERSION=n]  -> build/<board>-v<n>/app.{bin,apj}
 ROOT := ../../..
 BOARD ?= licheervnano
@@ -14,7 +13,7 @@ DEFS := -DMUBL_TEST_BOARD='"$(ROOT)/boards/$(BOARD)/board.h"' -DAPP_VERSION=$(AP
 INCLUDES := -I. -I$(ROOT)/src -I$(ROOT)/src/hal/sg2002 -I$(ROOT)/src/dronecan/classic -I$(ROOT)/app
 SRCS := start.S app.c $(ROOT)/src/hal/usb/usb_cdc.c $(ROOT)/src/hal/usb/usb_otg.c $(ROOT)/src/hal/usb/usb_fs.c \
 	$(ROOT)/src/hal/sg2002/system.c $(ROOT)/src/util.c
-ARCH := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
+ARCH := -march=rv64imc_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
 CFLAGS := $(ARCH) -Os -g -std=c11 -ffreestanding -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables \
 	-ffunction-sections -fdata-sections -Wall -Wextra -Werror $(INCLUDES) $(DEFS)
 BOARD_ID = $(shell printf 'MUBL_BOARD_ID\n' | $(CROSS)gcc -E -P -x c $(INCLUDES) $(DEFS) -include board.h \

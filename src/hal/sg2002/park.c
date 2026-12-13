@@ -1,15 +1,14 @@
 /*
- * The big C906: after the boot ROM starts µBL there, it sets the clocks, starts the small C906
- * (where µBL runs), trains the DDR while µBL starts, and then waits in this file's loop for jobs
- * (app/mubl_sg2002.h).  Whatever happens to the DDR, µBL runs: a memory that is not there or fails
- * its tests is reported in the park block, and one that never answers a poll stops this core only.
+ * Big C906 cold-boot initialization, DDR training, and job polling loop (app/mubl_sg2002.h).
  *
- * Everything here before the small core starts runs before .data and .bss exist: it uses only
- * the stack (in the park block) and constants.
+ * The boot ROM starts µBL on the big C906. This module configures system clocks, initializes the
+ * park block, releases the small C906 to run µBL, trains DDR concurrently, and then enters the
+ * big-core job loop. DDR errors are reported in the park block; a stalled hardware poll blocks
+ * only the big core while µBL remains active on the small core.
  *
- * A C906 store can stay in the core's store buffer indefinitely while the core goes on with no
- * further barrier (measured on the board: 0.2 s and more), so every store the other core must see
- * is followed by a fence, not only preceded by one.
+ * Code executing here before start_little() must not access .data or .bss (constants and the
+ * park-block stack only). Because C906 store buffers can delay visibility to the other core
+ * indefinitely, cross-core stores are followed by a fence.
  */
 #include "sg2002.h"
 #include "app_region.h"
@@ -17,7 +16,7 @@
 #include "mubl_sg2002.h"
 
 #define PARK mubl_sg2002_park()
-#define POLL_TICKS (TIME_HZ / 500000U)          /* 2 µs between looks at the block */
+#define POLL_TICKS (TIME_HZ / 500000U)          /* 2 µs job-queue poll interval */
 
 MUBL_STATIC_ASSERT(offsetof(mubl_sg2002_park_t, ddr_magic) == 88, "preserve the job and fault ABI");
 MUBL_STATIC_ASSERT(sizeof(mubl_sg2002_park_t) == 128, "the DDR record fills the block's first 128 bytes");
@@ -25,17 +24,13 @@ MUBL_STATIC_ASSERT(sizeof(mubl_sg2002_park_t) + 1024 <= MUBL_SG2002_PARK_SIZE, "
 
 extern char mubl_little_entry[];
 
-/* Clean and invalidate the data cache, then leave it off. */
+/* Clean, invalidate, and disable D-cache. */
 static void dcache_off(void)
 {
-    __asm__ volatile(".4byte 0x0030000b\n"        /* th.dcache.ciall */
-                     ".4byte 0x0180000b\n"        /* th.sync */
-                     "csrci 0x7c1, 2\n"           /* mhcr.DE = 0 */
-                     ".4byte 0x0180000b\n"
-                     ::: "memory");
+    sg_dcache_disable();
 }
 
-/* As Sophgo's FSBL starts it (reset_c906l): held in reset, boot address set, released. */
+/* Hold small C906 in reset, program its boot vector, and release it (per FSBL reset_c906l). */
 static void start_little(void)
 {
     const uintptr_t entry = (uintptr_t)mubl_little_entry;
@@ -48,7 +43,7 @@ static void start_little(void)
     __asm__ volatile("fence iorw, iorw" ::: "memory");
 }
 
-/* Orders what came before and pushes it out of the store buffer, for the other core to see. */
+/* Order memory accesses and drain the store buffer for cross-core visibility. */
 static void fence(void)
 {
     __asm__ volatile("fence rw, rw" ::: "memory");
@@ -63,6 +58,7 @@ __attribute__((noreturn)) static void wait_for_jobs(void)
             sg_icache_invalidate_all();
             uint64_t (*const job)(uint64_t) = (uint64_t(*)(uint64_t))(uintptr_t)PARK->entry;
             const uint64_t result = job(PARK->arg);
+            if (sg_dcache_enabled()) dcache_off();
             PARK->result = result;
             PARK->jobs = PARK->jobs + 1U;
             fence();
@@ -85,17 +81,62 @@ MUBL_STATIC_ASSERT(MUBL_SG2002_STAGE_ADDR % 8U == 0 && MUBL_SG2002_STAGE_SIZE % 
 MUBL_STATIC_ASSERT((uint64_t)(MUBL_APP_BASE - MUBL_SG2002_DDR_BASE) + MUBL_APP_SIZE <=
                    (uint64_t)MUBL_SG2002_DDR_EXPECTED_MIB << 20, "a READY DDR holds the region");
 
-/* A cold start only, before the DDR is reported ready.  The boot ROM loaded fip.bin's BL2 into
- * the SRAM: µBL, and after it any application tools/sg2002_fip.py make --app put there, in the
- * staging window.  One whose entry lies in the application region moves to the DDR, where µBL then
- * finds it; anything else in the window is left alone, and so is the region, which holds what
- * training left in it. */
+/*
+ * Cold-boot staged copy, executed before DDR status transitions to READY.
+ *
+ * If fip.bin included an application image (--app), the boot ROM loaded it into the SRAM staging
+ * window immediately after µBL. Validate the two-word header (SP in board RAM, even entry inside
+ * the staged extent) and, unless raw images are enabled, verify that a µBL/ArduPilot descriptor
+ * signature is present before copying into MUBL_APP_BASE; otherwise leave DDR untouched.
+ */
+#ifndef MUBL_STACK_RAM
+#define MUBL_STACK_RAM
+#endif
+#define STAGE_AP_SIG_LO 0xF1E4A240U
+#define STAGE_AP_SIG_HI 0x06916864U
+#define STAGE_LEGACY_SIG_LO 0x65445041U
+#define STAGE_LEGACY_SIG_HI 0x30306373U
+
+static bool staged_sp_valid(uint32_t sp)
+{
+    static const struct { uint32_t start, end; } ram[] = {
+        {MUBL_RAM_BASE, MUBL_RAM_BASE + MUBL_RAM_SIZE}, MUBL_STACK_RAM
+    };
+    if ((sp & 3U) != 0U) return false;
+    for (uint32_t i = 0; i < sizeof ram / sizeof ram[0]; i++) {
+        if (sp > ram[i].start && sp <= ram[i].end) return true;
+    }
+    return false;
+}
+
 static void copy_staged_app(void)
 {
     const volatile uint32_t* header = (const volatile uint32_t*)(uintptr_t)MUBL_SG2002_STAGE_ADDR;
-    const uint32_t entry = header[1];
-    if (entry < MUBL_APP_BASE || entry - MUBL_APP_BASE >= MUBL_APP_SIZE || (entry & 1U) != 0U) return;
     const uint32_t bytes = MUBL_SG2002_STAGE_SIZE < MUBL_APP_SIZE ? MUBL_SG2002_STAGE_SIZE : MUBL_APP_SIZE;
+    const uint32_t sp = header[0];
+    const uint32_t entry = header[1];
+    if (!staged_sp_valid(sp)) return;
+    if (entry < MUBL_APP_BASE || entry - MUBL_APP_BASE >= bytes || (entry & 1U) != 0U) return;
+#if !(MUBL_IMAGE_FORMATS & MUBL_IMG_RAW)
+    bool has_desc = false;
+    const uint32_t limit = bytes / 4U;
+    for (uint32_t i = 2U; i + 9U <= limit; i++) {
+        const uint32_t lo = header[i];
+#if MUBL_IMAGE_FORMATS & MUBL_IMG_AP
+        if (lo == STAGE_AP_SIG_LO && header[i + 1U] == STAGE_AP_SIG_HI) {
+            has_desc = true;
+            break;
+        }
+#endif
+#if MUBL_IMAGE_FORMATS & MUBL_IMG_LEGACY
+        if (lo == STAGE_LEGACY_SIG_LO && header[i + 1U] == STAGE_LEGACY_SIG_HI) {
+            has_desc = true;
+            break;
+        }
+#endif
+    }
+    if (!has_desc) return;
+#endif
     const uint32_t words = bytes / 8U;
     const volatile uint64_t* from = (const volatile uint64_t*)(uintptr_t)MUBL_SG2002_STAGE_ADDR;
     volatile uint64_t* to = (volatile uint64_t*)(uintptr_t)MUBL_APP_BASE;
@@ -103,9 +144,11 @@ static void copy_staged_app(void)
 }
 #endif
 
-/* Trains the DDR (destructive; the small core runs from the SRAM and uses none of it) and
- * publishes the result.  The size is published only after both final tests, the monitor start,
- * the board's own size check and the copy of a staged application. */
+/*
+ * Train DDR (destructive; safe while the small core executes solely from SRAM) and publish the
+ * result in the park block. Status transitions to READY only after final BIST, AXI monitor
+ * startup, expected-size verification, and any staged application copy succeed.
+ */
 static void train_ddr(void)
 {
     sg2002_ddr_info_t info;
@@ -141,14 +184,14 @@ static void train_ddr(void)
 
 __attribute__((noreturn, used)) void sg2002_big_main(void)
 {
-    dcache_off();                     /* from here on what this core writes goes to the SRAM */
+    dcache_off();                     /* bypass D-cache so SRAM and DDR writes are directly visible */
     sg2002_clock_init();
     volatile uint8_t* p = (volatile uint8_t*)PARK;
     for (uint32_t i = 0; i < sizeof(mubl_sg2002_park_t); i++) p[i] = 0;
     PARK->ddr_build = DDR_BUILD;
     PARK->ddr_status = DDR_BUILD != 0 ? MUBL_SG2002_DDR_TRAINING : MUBL_SG2002_DDR_OFF;
     PARK->ddr_magic = MUBL_SG2002_DDR_MAGIC;
-    PARK->state = MUBL_SG2002_BIG_BUSY;          /* no jobs until training ends (magic unset) */
+    PARK->state = MUBL_SG2002_BIG_BUSY;          /* reject jobs until training completes */
     fence();
     start_little();
 #if DDR_BUILD != 0
@@ -161,32 +204,44 @@ __attribute__((noreturn, used)) void sg2002_big_main(void)
     wait_for_jobs();
 }
 
-/* start.S big_trap, on a fresh stack: the job, this loop or the DDR training trapped. */
+/* Entered from start.S big_trap on a reset park-block stack after a big-core exception. */
 __attribute__((noreturn, used)) void sg2002_big_fault(uint64_t mcause, uint64_t mepc, uint64_t mtval)
 {
-    PARK->mcause = mcause;
-    PARK->mepc = mepc;
-    PARK->mtval = mtval;
-    if (PARK->ddr_status == MUBL_SG2002_DDR_TRAINING) {
-        PARK->ddr_status = MUBL_SG2002_DDR_TRAPPED;  /* not a job: the DDR is unusable */
+    dcache_off();
+    const bool little_started =
+        (REG32(SEC_C906L_CTRL) & SEC_C906L_BOOT_ADDR_EN) != 0U &&
+        (REG32(SOFT_CPU_RSTN) & CPU_RST_CPUSYS2) != 0U;
+    if (!little_started) {
+        volatile uint8_t* p = (volatile uint8_t*)PARK;
+        for (uint32_t i = 0; i < sizeof(mubl_sg2002_park_t); i++) p[i] = 0;
+        PARK->ddr_build = DDR_BUILD;
+        PARK->ddr_magic = MUBL_SG2002_DDR_MAGIC;
+        PARK->ddr_status = MUBL_SG2002_DDR_TRAPPED;
+    } else if (PARK->ddr_status == MUBL_SG2002_DDR_TRAINING) {
+        PARK->ddr_status = MUBL_SG2002_DDR_TRAPPED;  /* training aborted; mark DDR unusable */
     } else {
         PARK->jobs = PARK->jobs + 1U;
     }
+    PARK->mcause = mcause;
+    PARK->mepc = mepc;
+    PARK->mtval = mtval;
     fence();
     PARK->state = MUBL_SG2002_BIG_FAULT_;
     fence();
-    PARK->magic = MUBL_SG2002_PARK_MAGIC;        /* the loop takes jobs from here on */
+    PARK->magic = MUBL_SG2002_PARK_MAGIC;        /* allow subsequent jobs */
     fence();
+    if (!little_started) start_little();
     wait_for_jobs();
 }
 
-/* start.S little_trap: a fault in µBL itself.  Noted for the application to report, then µBL
- * restarts. */
+/* Entered from start.S little_trap on a small-core exception inside µBL: record and restart. */
 __attribute__((noreturn, used)) void sg2002_little_fault(uint64_t mcause, uint64_t mepc, uint64_t mtval)
 {
+    if (sg_dcache_enabled()) dcache_off();
     PARK->little_mcause = mcause;
     PARK->little_mepc = mepc;
     PARK->little_mtval = mtval;
     PARK->little_faults = PARK->little_faults + 1U;
+    fence();
     hal_reset();
 }

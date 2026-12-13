@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compile the DDR handoff's ordered vectors and profile index to read-only µBL tables.
+"""Compile the reference DDR register CSVs and profile index into read-only C tables (vectors.inc).
 
     python3 tools/sg2002_ddr_vectors.py /path/to/DDR-handoff/vectors [--check]
 
-The firmware builds from the checked-in vectors.inc. Only regeneration requires the CSVs.
+Normal firmware builds use the checked-in vectors.inc; the CSVs are needed only for regeneration
+or verification.
 """
 
 import argparse

@@ -2,8 +2,8 @@
 
 A small, freestanding C bootloader for STM32, GD32E230 and the Sophgo SG2002. STM32F0, F3, F4, G4 and H7 boards
 offer **USB**, **serial**, **DroneCAN**, and **Spektrum SRXL2** according to their board configuration.
-The GD32E230 port provides serial updates over USART0, and the SG2002 port (RISC-V, running from SRAM
-and training the DDR: see [SG2002](#sg2002)) updates over USB. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
+The GD32E230 port provides serial updates over USART0, and the Sophgo SG2002 port (RV64, executing
+from TPU SRAM with DDR3 initialization; see [SG2002](#sg2002)) updates over USB. µBL descends from [thiemar/bootloader](https://github.com/thiemar/bootloader) and uses
 [sfwa-dronecan](https://github.com/sfwa/dronecan)'s bootloader profile for the standard DroneCAN wire format.
 
 Serial and USB use the **PX4/ArduPilot serial bootloader protocol** so existing tools can be used without modification.
@@ -273,7 +273,7 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
 | `h735-node` | STM32H735 | USB (OTG_HS), DroneCAN over CAN FD, serial | direct SMPS; check against your board |
 | `h735g-dk` | STM32H735IG (ST STM32H735G-DK) | USB (OTG_HS) | direct SMPS; LED1, user button |
-| `licheervnano` | Sophgo SG2002 (Sipeed LicheeRV Nano) | USB | runs from SRAM on the small C906 (32 KiB); the application runs from the DDR (1 MiB image, 255 MiB RAM); builds `fip.bin` ([SG2002](#sg2002)) |
+| `licheervnano` | Sophgo SG2002 (Sipeed LicheeRV Nano) | USB | 32 KiB bootloader in TPU SRAM on the small C906; 1 MiB application image and 255 MiB RAM in DDR3; builds `fip.bin` ([SG2002](#sg2002)) |
 | `tbs-lucid-h7` | STM32H743 (TBS Lucid H7) | USB (OTG_FS), DroneCAN (FDCAN1), serial (UART7) | ArduPilot layout and board ID (variants by `MUBL_BOARD_ID`); parameter sectors kept; boots images without a descriptor (`MUBL_RAW_IMAGES`) |
 
 The settings and their defaults are in [src/mubl_config.h](src/mubl_config.h).  The ones every
@@ -314,60 +314,67 @@ header.  Another vendor needs its own `src/hal/<vendor>` implementing `src/hal/h
 ## SG2002
 
 The Sophgo SG2002 (`boards/licheervnano`, `src/hal/sg2002`) has two RISC-V C906 cores and no
-flash.  µBL and its applications run from the 256 KiB TPU SRAM.  At a cold start µBL also trains the
-DDR (256 MiB in the LicheeRV Nano's SG2002), on the big core while µBL itself starts on the small
-one, and leaves the result for the application.
+internal flash. µBL executes from the 256 KiB TPU SRAM on the small C906 (C906L), while the big
+C906 (C906B) initializes the 256 MiB in-package DDR3 on cold boot and publishes the result for the
+application.
 
-- **Boot.**  µBL is BL2 of `fip.bin` (`build/<board>/fip.bin`, made by `tools/sg2002_fip.py`).  The
-  boot ROM loads it into SRAM at 0x0C000000 from the micro-SD card, or, with no card, over USB:
-  the ROM's download mode enumerates as 3346:1000 ("USB Com Port"), and
-  `tools/sg2002_usb_boot.py build/licheervnano/fip.bin` feeds it.  µBL starts on the big C906, sets
-  the clocks (Sophgo's normal-drive point: big C906 850 MHz, small C906 594 MHz, both measured),
-  starts the small C906 and runs there; the big core trains the DDR and then waits in µBL's park
-  block for jobs an application can give it (`app/mubl_sg2002.h`).  µBL writes no eFuses (Sophgo's FSBL, which it
-  replaces as BL2, does on every boot: `lock_efuse_chipsn`).
-- **Memory.**  In the TPU SRAM: 32 KiB µBL at 0x0C000000, a 160 KiB staging window at 0x0C008000
-  (an application that travels in `fip.bin`), 60 KiB RAM at 0x0C030000 (handoff block, then µBL's
-  data and stack), 4 KiB park block at 0x0C03F000 (the big core's job queue and stack, and the DDR
-  record).  In the DDR: the 1 MiB application image at 0x80000000 and 255 MiB of application RAM
-  at 0x80100000 (`MUBL_STACK_RAM`).  The SRAM is also the TPU's local memory: an application that
-  runs the TPU takes it over, and puts µBL and the park block back before it restarts µBL.
-- **DDR.**  `src/hal/sg2002/ddr` ([docs/sg2002-ddr.md](docs/sg2002-ddr.md)) trains the DDR3 in the
-  SG2002's package: 256 MiB at 0x80000000, 1866 MT/s (`DDR_CFG` in `board.mk`; `DDR_CFG=none`
-  builds µBL without it, which on the Nano leaves no application region).  It runs on the big
-  core after the small core has started µBL; µBL waits for the result (up to 200 ms) before it
-  first looks at the application.  The result goes to the park block's DDR record: `mubl_sg2002_ddr_status()`
-  (training, ready, or why not) and `mubl_sg2002_ddr_size()`.  Training takes 6 ms (measured).
-  Only a cold start trains: a restart of µBL or the application keeps the DDR and what is in it.
-  A memory that fails, or never answers, leaves µBL without an application region: it reads as a
-  flash error, so µBL finds no application and refuses to store one.
-- **The "flash" is the DDR.**  An erase fills with 0xFF and programming stores 8 bytes at a time
-  (the small core's data cache is off, so they reach the memory at once).  An application survives
-  a restart of µBL (`hal_reset` resets the small core alone) but not a chip reset, after which the
-  ROM loads `fip.bin` again and the DDR is trained again; to keep one, put it in `fip.bin` after
-  µBL (`tools/sg2002_fip.py make -o fip.bin --bl2 mubl.bin --app app.bin`, or µcore's
-  `COMBINED_IMAGE`): the ROM loads it into the staging window, and the big core copies it to the
-  DDR at a cold start once training has passed, before it reports the DDR ready.  A board can keep
-  the application region in SRAM instead (`MUBL_APP_BASE` after µBL, no staging window).
-- **Images.**  The first two words are the initial stack pointer and the entry address, then the
-  descriptor at offset 8; µBL checks that both point into the application's RAM (µBL's or the
-  DDR's) and image.  The application starts on the small core in machine mode with interrupts off,
-  the instruction cache on and the data cache off (so memory shared with the big core needs no
-  cache maintenance).
-- **USB.**  The SoC's DWC2 OTG core (4.20a, its own PHY), polled, through `usb_otg.c`; 0483:5740
-  with the board's product string, as on the STM32 boards, and the same stay rule: with a host
-  attached µBL stays after any reset until the host sends BOOT.  `uploader.py` identifies the board
-  as 2002 with 1024 KiB.
-- **Watchdog.**  Watchdog 0 with `TOP_SYS_CTRL` bit 2 set resets the whole chip on a timeout: the
-  ROM starts again and loads `fip.bin` (measured).
-- **C906 stores.**  A store can stay in its core's store buffer indefinitely (measured: 0.2 s and
-  more), so every store the other core must see is followed by a fence, not only preceded by one.
+- **Boot flow.** µBL is packaged as BL2 in `fip.bin` (`build/<board>/fip.bin`, generated by
+  `tools/sg2002_fip.py`). The boot ROM loads BL2 into TPU SRAM at `0x0C000000` from the microSD
+  card or, when no bootable medium is present, over USB download mode (`3346:1000`, fed by
+  `tools/sg2002_usb_boot.py build/licheervnano/fip.bin`). Execution starts on the big C906, which
+  configures system clocks at the normal-drive operating point (big C906 at 850 MHz, small C906 at
+  594 MHz), releases the small C906 to run µBL, trains DDR3, and then enters a parked job loop
+  (`app/mubl_sg2002.h`). Unlike Sophgo's FSBL (`lock_efuse_chipsn`), µBL does not program any
+  eFuses.
+- **Memory map.** TPU SRAM (`0x0C000000`, 256 KiB) is partitioned into 32 KiB for µBL
+  (`0x0C000000`), a 160 KiB staging window (`0x0C008000`) for applications bundled in `fip.bin`,
+  60 KiB of bootloader RAM (`0x0C030000`, holding the handoff block, `.data`, `.bss`, and stack),
+  and a 4 KiB park block (`0x0C03F000`) holding the big-core job queue, stack, and DDR status
+  record. DDR3 (`0x80000000`, 256 MiB) holds the 1 MiB application image (`0x80000000`) and 255 MiB
+  of application RAM (`0x80100000`, `MUBL_STACK_RAM`). Because TPU SRAM is also the TPU's local
+  memory, an application using the TPU must relocate the big core, save µBL's SRAM regions, and
+  restore them before triggering a small-core reset into µBL.
+- **DDR initialization.** `src/hal/sg2002/ddr` ([docs/sg2002-ddr.md](docs/sg2002-ddr.md))
+  initializes the in-package DDR3-1866 memory (`DDR_CFG` in `board.mk`; `DDR_CFG=none` omits the
+  DDR driver and leaves no DDR application region on `licheervnano`). Training runs on the big core
+  concurrently with small-core startup and takes approximately 6 ms; µBL waits up to 200 ms for
+  completion before validating the application image. The outcome is recorded in the park block
+  (`mubl_sg2002_ddr_status()`, `mubl_sg2002_ddr_size()`). Only a cold chip boot runs DDR training;
+  a small-core restart preserves DDR contents and status. If DDR initialization fails or times out,
+  application-region reads report a flash error and erase/program commands are rejected.
+- **Volatile application storage.** Erase operations fill 4 KiB sectors with `0xFF`, and program
+  operations write 8-byte units directly to uncached memory. Applications persist across a
+  small-core reset (`hal_reset`), but not across a full chip reset, which re-enters the boot ROM
+  and retrains DDR. For persistent boot images, bundle the application in `fip.bin`
+  (`tools/sg2002_fip.py make -o fip.bin --bl2 mubl.bin --app app.bin`): the boot ROM loads it into
+  the 160 KiB SRAM staging window, and the big core copies it to DDR after training succeeds and
+  before marking DDR ready. Boards may alternatively place `MUBL_APP_BASE` directly in SRAM after
+  µBL without a staging window.
+- **Image format and handoff.** The first two 32-bit words of the application image are the initial
+  stack pointer and entry address, followed by the image descriptor at offset 8. µBL validates that
+  the stack pointer lies in configured RAM and that the entry address is an even address inside the
+  image. The application starts on the small C906 in machine mode with interrupts disabled, the
+  instruction cache enabled and invalidated, and the data cache disabled. Applications that enable
+  D-cache on either C906 core can use `app/mubl_sg2002.h` directly: the park-block helpers manage
+  line coherency when `mhcr.DE` is set, and µBL flushes and disables big-core D-cache on job return
+  or trap before publishing park-block results.
+- **USB.** Uses the SoC's Synopsys DWC2 OTG controller (v4.20a, UTMI+ PHY at full speed) polled via
+  `usb_otg.c`. Enumerates as `0483:5740` with the board's product string and follows the same
+  host-presence stay rule as STM32 boards. `uploader.py` reports board ID 2002 and a 1024 KiB
+  application region.
+- **Watchdog.** Watchdog 0 with `TOP_SYS_CTRL` bit 2 set performs a full chip reset on timeout,
+  returning execution to the boot ROM.
+- **Memory ordering.** C906 store buffers can delay store visibility to the other core indefinitely
+  without an explicit barrier; cross-core writes are therefore followed by a `fence`.
 
-To bring one up: with no card in, plug the board in and run
-`python3 tools/sg2002_usb_boot.py build/licheervnano/fip.bin`; µBL enumerates as "LicheeRV Nano
-muBL" and stays, and `uploader.py --port <port> app.apj` loads and starts an application.  The ROM
-reads `fip.bin` from the card's FAT boot partition, as on Sipeed's card; booting µBL that way has
-not been tried.
+To load µBL over USB download mode without a microSD card installed:
+
+```sh
+python3 tools/sg2002_usb_boot.py build/licheervnano/fip.bin
+python3 uploader.py --port <port> app.apj
+```
+
+SD card boot (placing `fip.bin` on the FAT boot partition) has not yet been tested on hardware.
 
 ## Building
 
@@ -377,15 +384,15 @@ make BOARD=licheervnano       # build/licheervnano/mubl.{elf,bin} and fip.bin (S
 make BOARD=my-board BOARD_DIR=../my-firmware/boards/my-board/mubl
 make all-boards
 make test                     # host simulation tests
-make test-ddr DDR_HANDOFF=…   # SG2002 DDR training against the handoff's traces (docs/sg2002-ddr.md)
+make test-ddr DDR_HANDOFF=…   # SG2002 DDR training against reference traces (docs/sg2002-ddr.md)
 make regcheck                 # register definitions against ST CMSIS headers
 make sizes                    # flash, RAM and stack per board
 ```
 
 The Makefile uses the Arm GNU Toolchain in `../toolchains` if present, else `arm-none-eabi-gcc` on
-the PATH (`CROSS=` to choose).  The SG2002 needs a RISC-V GCC that targets RV64: Espressif's
-`riscv32-esp-elf` in `../toolchains` if present (µBL needs no library, so its RV32-only libraries
-do not matter), else `riscv64-unknown-elf-`.  Builds use LTO, `-Os`, no C library, and `-Werror`.
+`PATH` (`CROSS=` to override). SG2002 builds require an RV64-capable RISC-V GCC: the Makefile uses
+`riscv32-esp-elf` in `../toolchains` if present (no target C libraries are linked), otherwise
+`riscv64-unknown-elf-`. Builds use LTO, `-Os`, `-ffreestanding`, no C library, and `-Werror`.
 
 ## Bring-up on a new board
 
@@ -430,6 +437,7 @@ call-graph output plus an exception frame; it is an upper bound.
 | h735g-dk | USB | 8,688 B | 896 B | 308 B |
 | tbs-lucid-h7 | USB, DroneCAN, serial | 15,160 B | 2,560 B | 432 B |
 | tbs-lucid-h7 | USB | 8,932 B | 896 B | 316 B |
+| licheervnano | USB (SG2002 RV64 + DDR3-1866) | 20,346 B | 872 B | 416 B |
 | f042, serial only | | 5,800 B | 640 B | 348 B |
 | f042, SRXL2 only | | 6,176 B | 536 B | 436 B |
 
@@ -500,51 +508,45 @@ DFU loader and started from it:
 - `uploader.py --identify` reports protocol 5, board 6431, 108 KiB (110,592 B, top 4 KiB config
   reserved) and STM32G431 rev 0.
 
-`tests/hw/sg2002-app` is a test application for `licheervnano` with a USB console (product "mubl
-test app"): `i` (handoff, both cores' clocks, the DDR record), `d` (DDR at sparse addresses), `D`
-(the DDR above the application's own 2 MiB, from the big core), `j` and `x` (jobs on the big core, the second trapping), `r`,
-`b`, and `w` (a watchdog reset of the chip); `make` there gives `build/licheervnano-v1/app.apj`.
-Run on a Sipeed LicheeRV Nano on 2026-12-12, µBL loaded over USB by `sg2002_usb_boot.py`:
+`tests/hw/sg2002-app` is a hardware test application for `licheervnano` exposing a USB CDC-ACM
+console (product `"mubl test app"`): `i` prints handoff state, core clocks, and the DDR record; `d`
+performs a sparse DDR address/data check; `D` tests DDR above the application's 2 MiB region from
+the big core; `V` verifies the pattern written by `D`; `j` and `x` submit normal and trapping
+big-core jobs; `r` triggers a small-core reset; `b` requests bootloader stay and resets; and `w`
+triggers a watchdog chip reset. `make` builds `build/licheervnano-v1/app.apj`.
 
-- µBL enumerates as "LicheeRV Nano muBL" (0483:5740) and stays; ArduPilot's `uploader.py`
-  identifies board 2002, 160 KiB and an SG2002, then erases, programs, verifies and starts an
-  application (a 23 KiB µcore one; 8 KiB programs in 0.04 s);
-- the test application reports the handoff from USB and the small core at 594.0 MHz; a job on the
-  big core reports 849.9 MHz, and the big core takes a job that traps and runs the next one;
-- `r` restarts µBL alone, which keeps the application and, with the host attached, stays until
-  BOOT; `b` makes it stay with the application's request;
-- watchdog 0 resets the chip into the ROM's USB download mode, and a `fip.bin` holding µBL and an
-  application boots both from there.
+Verified on a Sipeed LicheeRV Nano with `fip.bin` loaded via `tools/sg2002_usb_boot.py`:
 
-With DDR training (`DDR_CFG=ddr3_1866_x16`, the board's default), on 2026-12-13:
-
-- every one of 16 boots trained the DDR, including one straight after power-up and 14 after
-  watchdog resets of the chip: ready, 256 MiB, and in every record read in full DDR3 at 1866 MT/s,
-  memory vendor 2 and chip ID 0x1812C from the eFuse (agreeing with the board's straps), in 6 ms;
-- `D` wrote and read back all 256 MiB, every 64-bit word with a value of its own address and then
-  its complement, five times without an error (11.8 s, 86 MiB/s uncached), once straight after
-  power-up;
-- after `r` (µBL restarted alone) the DDR was still ready without training again, and `V` read
-  back all of `D`'s pattern; after a chip reset, which trains again, it did not;
-- µBL alone took an upload over USB as before, and `DDR_CFG=none` reports the DDR off.
+- µBL enumerates as `"LicheeRV Nano muBL"` (`0483:5740`) and stays while connected; ArduPilot's
+  `uploader.py` identifies board ID 2002 (`SG2002`), erases, programs, verifies, and boots
+  applications in both SRAM and DDR layouts.
+- Core clocks measure 594.0 MHz on the small C906 and 849.9 MHz on the big C906. Big-core jobs
+  execute normally and recover cleanly from an illegal-instruction trap.
+- `r` restarts µBL on the small core while preserving DDR contents and status; `b` holds µBL via
+  handoff request; `w` triggers a full chip reset via watchdog 0 into the boot ROM, and a combined
+  `fip.bin` boots both µBL and the staged application.
+- With `DDR_CFG=ddr3_1866_x16`, cold boots (power-on and watchdog resets) consistently train
+  256 MiB DDR3 at 1866 MT/s (eFuse vendor 2, chip ID `0x1812C`) in ~6 ms. Full 64-bit address and
+  complement read-back passes across DDR (~86 MiB/s uncached), survives small-core restarts (`r`),
+  and clears on chip reset. `DDR_CFG=none` reports DDR status `OFF`.
 
 ## Limitations
 
-- Complete on-board flash updates have been exercised over USB on the STM32H735G-DK, TBS Lucid H7
-  and Mateksys mR24-30, and uploads into the SG2002's SRAM over USB on a LicheeRV Nano. GD32E230
-  flash operations and UART uploads are covered by host tests.
+- Complete on-board updates have been exercised over USB on the STM32H735G-DK, TBS Lucid H7,
+  Mateksys mR24-30, and Sipeed LicheeRV Nano (SG2002 SRAM and DDR layouts). GD32E230 flash
+  operations and UART uploads are covered by host tests.
 - One CAN interface; no redundant interfaces.  DroneCAN only (no Cyphal).
 - USB: no VBUS sensing (a suspended host counts as gone); full speed only; the device always
   re-enumerates for the application (no live handoff of the USB connection).  The USB models are
   written from the reference manuals, not checked against silicon.
 - SRXL2 updates use µBL's own packet; no Spektrum tool speaks it.
 - No signed images and no rollback: an interrupted update leaves the bootloader waiting for another.
-- SG2002: USB only; the application runs from the DDR, so a board whose DDR fails to train has
-  none (µBL still enumerates and reports it).  DDR training has run on one board only.  An uploaded
-  application is lost at a chip reset unless it travels in `fip.bin`, which limits that one to
-  160 KiB.  After a boot from `fip.bin`, `GET_CRC` also covers the region past the image, which
-  holds what training and the ROM left there, so it matches the image only after an erase and
-  program (as `uploader.py` does).  Booting from the SD card and the user key as a hold input are
-  untried.
+- SG2002: USB link only. On `licheervnano`, applications reside in DDR, so a DDR initialization
+  failure leaves no usable application region (µBL still enumerates and reports the status). DDR
+  training has been tested on a single board. Uploaded applications are volatile across full chip
+  resets unless staged in `fip.bin` (limited to the 160 KiB staging window). After booting from
+  `fip.bin`, `GET_CRC` spans the full application region, including unwritten trailing DDR bytes
+  from training, so it matches the image CRC only after an erase-and-program upload. MicroSD boot
+  and the user key hold input have not been tested on hardware.
 - An erase blocks the main loop (up to a few seconds per H7 sector); links are not serviced meanwhile
   (USB control requests from the host wait for it).

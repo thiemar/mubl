@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise a LicheeRV Nano BL2 in Unicorn with the handoff's synthetic reads.
+"""Emulate a linked licheervnano BL2 image in Unicorn using reference DDR read traces.
 
 Usage: python3 rv64.py build/licheervnano /path/to/DDR-handoff [--profile 181-auto]
-Select the compiled profile. All tests assume the Nano board's 256 MiB size guard.
-Needs unicorn >= 2.1 and pyelftools. No board attached. This checks RV64 instruction
-execution, MMIO width/order and the park block. The memory controller, caches,
-reference clock, reset circuitry and memory devices are not physically modeled.
+Assumes the licheervnano 256 MiB expected-size check. Requires unicorn >= 2.1 and pyelftools.
+Verifies RV64 execution, 32-bit MMIO width and ordering, park-block publication, and conditional
+copying of staged applications. Does not physically model DRAM, caches, clocks, or resets.
 
-The big core sets the clocks, releases the small core and only then trains the DDR, so the
-emulation follows the phases boot, clocks, ddr and parked; it stops when the park block's
-magic is written (the big core is about to wait for jobs).
-
-The Nano's application lives in the DDR.  One that travels in fip.bin waits in the SRAM's staging
-window after µBL, and the big core copies it to the DDR once training has passed, before it
-reports READY.  Every boot maps the window's first page as the ROM leaves it without one (0xFF,
-so no copy and no DRAM access); one READY and one failed boot per profile run again with a
-staged image and the application region mapped, and check that only READY copies it.
+Execution phases: boot -> clocks -> ddr -> parked (stops when PARK_MAGIC is written).
+By default the staging window starts with 0xFF (no staged application). For each profile, one
+READY boot and one failed boot are re-run with a staged image to confirm that only READY copies
+it into the DDR application region.
 """
 import argparse
 import csv
@@ -61,14 +55,16 @@ def image(build):
 
 
 def staged_image():
-    """An application as tools/sg2002_fip.py make --app stages it: stack pointer, entry, code."""
-    body = bytes((i * 37 + (i >> 8)) & 0xFF for i in range(STAGE_SIZE - 8))
-    return struct.pack("<II", 0x80200000, APP + 0x100) + body
+    """Construct a synthetic staged application header (initial SP, entry, AP descriptor magic)
+    and payload."""
+    ap_sig = struct.pack("<II", 0xF1E4A240, 0x06916864)
+    body = bytes((i * 37 + (i >> 8)) & 0xFF for i in range(STAGE_SIZE - 16))
+    return struct.pack("<II", 0x80200000, APP + 0x100) + ap_sig + body
 
 
 def boot(blob, little, words, staged=None):
-    """Run the checked board path with ordered read stimuli. Return the DDR record (10 words),
-    and with a staged image whether the application region now holds it."""
+    """Run one cold boot with ordered read stimuli. Return the 10-word DDR record (and, when
+    `staged` is provided, whether the application region matches the staged image)."""
     reads = iter((addr, data) for op, addr, data in words if op == "R")
     observed, resets = [], []
     phase = "boot"
@@ -109,13 +105,18 @@ def boot(blob, little, words, staged=None):
                     assert requested is not None
                     if ticks - started >= requested:
                         started = requested = None
+        elif (op & 0x7F) == 0x73 and ((op >> 7) & 31) != 0:
+            uc.reg_write(UC_RISCV_REG_X0 + ((op >> 7) & 31), 0)
         uc.reg_write(UC_RISCV_REG_PC, pc + 4)
 
-    # Substitute in the emulator only. T-Head dcache clean/invalidate, sync and MHCR
-    # can be ignored in this cacheless model. rdtime gets a deterministic clock.
+    # Substitute in the emulator only. T-Head custom-0 cache/sync instructions (opcode 0x0b) and
+    # T-Head vendor CSR accesses (mxstatus/mhcr/mcor/mhint, 0x7c0..0x7c5) are ignored in this
+    # cacheless model (reads return 0). rdtime gets a deterministic clock.
     for offset in range(0, len(blob)-3, 2):
         op, = struct.unpack_from("<I", blob, offset)
-        if op in (0x0030000B, 0x0180000B, 0x7C117073) or op & 0xFFFFF07F == 0xC0102073:
+        is_thead_cmo = (op & 0x7F) == 0x0B
+        is_thead_csr = (op & 0x7F) == 0x73 and ((op >> 12) & 7) != 0 and 0x7C0 <= (op >> 20) <= 0x7C5
+        if is_thead_cmo or is_thead_csr or op & 0xFFFFF07F == 0xC0102073:
             pc = BASE + offset
             cpu.hook_add(UC_HOOK_CODE, emulate, op, pc, pc)
 

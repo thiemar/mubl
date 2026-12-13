@@ -1,5 +1,4 @@
-/* The bootloader board's settings (MUBL_TEST_BOARD, a path), with the test application's USB
- * identity: the host tells it from the bootloader by the product string. */
+/* Inherit the target board's bootloader configuration while overriding USB product string and TX buffer size. */
 #include MUBL_TEST_BOARD
 #undef MUBL_USB_PRODUCT
 #define MUBL_USB_PRODUCT "mubl test app"

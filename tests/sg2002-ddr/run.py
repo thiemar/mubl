@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the actual DDR driver for the host and compare its entire bus stream.
+"""Compile the SG2002 DDR driver for the host and verify its register access stream against traces.
 
     python3 tests/sg2002-ddr/run.py /path/to/DDR-handoff
     python3 tests/sg2002-ddr/run.py /path/to/DDR-handoff 181-auto-v03 --opt s --capture build/ddr
 
-The C process receives read stimuli only. A timeout is success solely for an expected
-halt with its complete capture or an intentionally stuck poll with the right prefix.
+The C runner receives read stimuli only. A timeout passes only for expected permanent halts (with
+a matching capture) or intentional stuck-poll tests with the expected prefix.
 """
 
 import argparse
@@ -70,9 +70,9 @@ def compare(binary, name, events, outcome, capture, boot=None):
 
 
 def check_boot(binary, profile, trace, stream, capture):
-    # The production wrapper rejects incompatible parts right after identification.
-    # Unsupported geometries complete the stream but return a distinct error.  Where the
-    # reference halts after a failed final test, the wrapper returns after the same stream.
+    # sg2002_ddr_boot() rejects incompatible memory types immediately after identification,
+    # returns a geometry error for unsupported x16 timings, and returns test-failed where the
+    # reference halts permanently.
     size = int(trace['size_word'], 16)
     status = 0
     if profile['type_check'] != 'consistent':

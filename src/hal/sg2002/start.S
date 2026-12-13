@@ -1,16 +1,15 @@
 /*
- * µBL on the SG2002: entry points and traps.
+ * SG2002 startup entry points and trap handlers.
  *
- * The boot ROM loads µBL (BL2 of fip.bin) at MUBL_FLASH_BASE and jumps to its first word on the
- * big C906, in machine mode with its caches on.  Reset_Handler runs sg2002_big_main (park.c) on the
- * stack of the park block: the clocks are set, the small C906 is started at mubl_little_entry, the
- * big core trains the DDR and then waits there for jobs.  It runs no C code that uses .data or
- * .bss: the small core owns those and sets them up.
+ * The boot ROM loads BL2 (µBL) at MUBL_FLASH_BASE and enters Reset_Handler on the big C906 in
+ * machine mode with caches enabled. Reset_Handler runs sg2002_big_main (park.c) on the park-block
+ * stack: it configures clocks, releases the small C906 at mubl_little_entry, trains DDR, and
+ * enters the big-core job loop. Big-core startup does not access .data or .bss, which are owned
+ * and initialized by the small core.
  *
- * mubl_little_entry is µBL's reset vector proper: every reset of the small core (hal_reset)
- * starts here.  Caches: instruction cache on, data cache off, so memory the two cores share needs
- * no cache maintenance and an image written to SRAM is seen as written once the instruction cache
- * is invalidated.
+ * mubl_little_entry is the small-core reset entry point (used both on cold boot and after
+ * hal_reset). It enables I-cache and leaves D-cache disabled so memory shared between cores needs
+ * no cache maintenance.
  */
 #include "board.h"
 #include "mubl_config.h"
@@ -28,11 +27,13 @@
     .globl Reset_Handler
 Reset_Handler:
     j 1f
-    .word 0, 0, 0, 0, 0, 0, 0               /* the rest of the 32-byte BL2 header */
+    .word 0, 0, 0, 0, 0, 0, 0               /* remainder of 32-byte BL2 header */
 1:
     .option pop
     csrw mie, zero
     csrci mstatus, 8
+    li t0, MXSTATUS_THEADISAEE
+    csrs MXSTATUS, t0
     la t0, big_trap
     csrw mtvec, t0
     li sp, MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE
@@ -73,9 +74,13 @@ mubl_little_entry:
 6:  call main
     j mubl_little_entry
 
-/* A trap on the small core is a fault in µBL: noted in the park block, then µBL restarts. */
+/* Small-core trap handler: record trap CSRs in the park block and restart µBL. */
     .balign 4
 little_trap:
+    csrw mie, zero
+    csrci mstatus, 8
+    li t0, MXSTATUS_THEADISAEE
+    csrs MXSTATUS, t0
     la sp, _estack
     csrr a0, mcause
     csrr a1, mepc
@@ -83,9 +88,13 @@ little_trap:
     call sg2002_little_fault
 7:  j 7b
 
-/* A trap on the big core ends the job it was running: noted, and back to waiting. */
+/* Big-core trap handler: record trap CSRs, abort active job or training, and resume polling. */
     .balign 4
 big_trap:
+    csrw mie, zero
+    csrci mstatus, 8
+    li t0, MXSTATUS_THEADISAEE
+    csrs MXSTATUS, t0
     li sp, MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE
     csrr a0, mcause
     csrr a1, mepc

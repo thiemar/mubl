@@ -5,8 +5,8 @@ BOARD ?= f303-node
 BOARD_DIR ?= boards/$(BOARD)
 -include $(BOARD_DIR)/board.mk
 ifeq ($(FAMILY),sg2002)
-# RISC-V (RV64).  Any riscv*-elf GCC that can target rv64 will do; Espressif's (rv32 libraries
-# only) does, as µBL needs no library.
+# RISC-V (RV64): any riscv*-elf GCC supporting rv64 works (including riscv32-esp-elf, since µBL
+# links no target libraries).
 TOOLCHAIN ?= $(wildcard $(CURDIR)/../toolchains/riscv32-esp-elf-15.2.0_20251204-aarch64-apple-darwin/bin)
 CROSS ?= $(if $(TOOLCHAIN),$(TOOLCHAIN)/riscv32-esp-elf-,riscv64-unknown-elf-)
 else
@@ -31,7 +31,7 @@ CPU := $(CPU_$(FAMILY))
 
 ifeq ($(FAMILY),sg2002)
 HAL := sg2002
-# DDR is compiled into BL2.  Board defaults live in board.mk. An empty value also disables DDR.
+# DDR training compiled into BL2; defaults are set in board.mk. Empty DDR_CFG disables DDR.
 DDR_PLATFORM ?= cv181x
 DDR_CFG ?= none
 DDR_FAMILY_cv180x := 180
@@ -55,9 +55,9 @@ $(error DDR3-1600 requires cv181x)
 endif
 DDR_FLAGS := -DDDR_FAMILY=$(DDR_FAMILY_ID) -DDDR_BUILD=$(DDR_BUILD_ID)
 DDR_PATH := src/hal/sg2002/ddr
-# No gp-relative addressing (-mno-relax, no small data): nothing sets gp, and µBL's two entry
-# points run before anything could.
-ARCH := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
+# Disable gp-relative relaxation: gp is not initialized before either entry point runs.
+# Omit the 'A' extension: µBL runs single-threaded without atomic instructions.
+ARCH := -march=rv64imc_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
 ARCH_CFLAGS := -fno-asynchronous-unwind-tables -fno-unwind-tables
 LIBGCC :=
 HAL_SRCS := src/hal/sg2002/start.S src/hal/sg2002/system.c src/hal/sg2002/park.c \
@@ -137,7 +137,7 @@ $(BUILD)/mubl.bin: $(BUILD)/mubl.elf
 $(BUILD)/mubl.hex: $(BUILD)/mubl.elf
 	@$(OBJCOPY) -O ihex $< $@
 
-# SG2002: what the boot ROM loads (from an SD card's fip.bin, or over USB: tools/sg2002_usb_boot.py).
+# SG2002 FIP image loaded by the boot ROM (from microSD or via tools/sg2002_usb_boot.py).
 $(BUILD)/fip.bin: $(BUILD)/mubl.bin tools/sg2002_fip.py
 	@$(PYTHON) tools/sg2002_fip.py make -o $@ --bl2 $<
 
@@ -163,7 +163,7 @@ sizes:
 regcheck:
 	$(PYTHON) tests/regcheck/run.py --cc $(CC)
 
-# make -s print-SIZE: a variable's value for this board (tools/sizes.py asks for its size tool).
+# Print any Makefile variable for the selected board (used by tools/sizes.py).
 print-%:
 	@echo $($*)
 
