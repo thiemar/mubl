@@ -10,6 +10,12 @@ reference clock, reset circuitry and memory devices are not physically modeled.
 The big core sets the clocks, releases the small core and only then trains the DDR, so the
 emulation follows the phases boot, clocks, ddr and parked; it stops when the park block's
 magic is written (the big core is about to wait for jobs).
+
+The Nano's application lives in the DDR.  One that travels in fip.bin waits in the SRAM's staging
+window after µBL, and the big core copies it to the DDR once training has passed, before it
+reports READY.  Every boot maps the window's first page as the ROM leaves it without one (0xFF,
+so no copy and no DRAM access); one READY and one failed boot per profile run again with a
+staged image and the application region mapped, and check that only READY copies it.
 """
 import argparse
 import csv
@@ -22,6 +28,8 @@ from unicorn import (Uc, UC_ARCH_RISCV, UC_MODE_RISCV64, UC_HOOK_CODE, UC_HOOK_M
 from unicorn.riscv_const import UC_RISCV_REG_X0, UC_RISCV_REG_PC
 
 BASE, PARK, RESET = 0x0C000000, 0x0C03F000, 0x03003024
+STAGE, STAGE_SIZE = 0x0C008000, 160 * 1024
+APP, APP_SIZE = 0x80000000, 1024 * 1024
 SEC, BYPASS = 0x020B0000, 0x03002030
 TIMER = 0x03000088
 DDR_MAGIC, PARK_MAGIC = 0x31524444, 0x4B524150
@@ -52,18 +60,33 @@ def image(build):
     return blob, little
 
 
-def boot(blob, little, words):
-    """Run the checked board path with ordered read stimuli. Return the DDR record (10 words)."""
+def staged_image():
+    """An application as tools/sg2002_fip.py make --app stages it: stack pointer, entry, code."""
+    body = bytes((i * 37 + (i >> 8)) & 0xFF for i in range(STAGE_SIZE - 8))
+    return struct.pack("<II", 0x80200000, APP + 0x100) + body
+
+
+def boot(blob, little, words, staged=None):
+    """Run the checked board path with ordered read stimuli. Return the DDR record (10 words),
+    and with a staged image whether the application region now holds it."""
     reads = iter((addr, data) for op, addr, data in words if op == "R")
     observed, resets = [], []
     phase = "boot"
     cpu = Uc(UC_ARCH_RISCV, UC_MODE_RISCV64)
-    # Only map the 32 KiB BL2 and 4 KiB park block. Any use of app SRAM, .data/.bss or
-    # an actual DRAM address during cold boot fails on an unmapped access.
-    for base, size in [(BASE, 0x8000), (PARK, 0x1000), (SEC, 0x1000), (0x03000000, 0x4000),
-                       (0x03050000, 0x1000), (0x08000000, 0x11000)]:
+    # Only map the 32 KiB BL2, the 4 KiB park block and the staging window's first page. Any use
+    # of µBL's RAM, .data/.bss or an actual DRAM address during cold boot fails on an unmapped
+    # access, unless a staged image maps the whole window and the application region.
+    regions = [(BASE, 0x8000), (PARK, 0x1000), (SEC, 0x1000), (0x03000000, 0x4000),
+               (0x03050000, 0x1000), (0x08000000, 0x11000)]
+    regions += [(STAGE, STAGE_SIZE), (APP, APP_SIZE)] if staged else [(STAGE, 0x1000)]
+    for base, size in regions:
         cpu.mem_map(base, size)
     cpu.mem_write(BASE, blob)
+    if staged:
+        cpu.mem_write(STAGE, staged)
+        cpu.mem_write(APP, b"\x5A" * APP_SIZE)
+    else:
+        cpu.mem_write(STAGE, b"\xFF" * 0x1000)
     cpu.mem_protect(BASE, 0x8000, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(PARK, b"\xAA" * 4096)
     cpu.mem_write(RESET, struct.pack("<I", 0x7f))
@@ -137,7 +160,7 @@ def boot(blob, little, words):
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, mmio, None, SEC, BASE-1)
     cpu.hook_add(UC_HOOK_MEM_WRITE, parked, None, PARK, PARK + 3)
     try:
-        cpu.emu_start(BASE, BASE + 0x8000, count=400000)
+        cpu.emu_start(BASE, BASE + 0x8000, count=400000 + (STAGE_SIZE // 8) * 8 if staged else 400000)
     except Exception:
         print("Error at", hex(cpu.reg_read(UC_RISCV_REG_PC)), "after", len(observed), "DDR events")
         raise
@@ -152,10 +175,17 @@ def boot(blob, little, words):
     assert struct.unpack("<I", cpu.mem_read(SEC + 4, 4))[0] & 0x2000
     # Stopped as the magic was written: the state is already IDLE, the magic is not yet stored.
     assert bytes(cpu.mem_read(PARK + 4, 4)) == b"IDLE"
-    return struct.unpack("<10I", cpu.mem_read(PARK + 88, 40))
+    record = struct.unpack("<10I", cpu.mem_read(PARK + 88, 40))
+    if not staged:
+        return record
+    region = bytes(cpu.mem_read(APP, APP_SIZE))
+    if region == staged + b"\x5A" * (APP_SIZE - STAGE_SIZE):
+        return record, True
+    assert region == b"\x5A" * APP_SIZE, "a partial or misplaced copy"
+    return record, False
 
 
-def check(blob, little, build_id, trace, row, vec):
+def check(blob, little, build_id, trace, row, vec, staged_runs):
     words = [(e["op"], int(e["address"], 0), int(e["value"], 0)) for e in read_rows(trace)]
     rejected = vec["type_check"] != "consistent"
     if rejected:
@@ -174,6 +204,12 @@ def check(blob, little, build_id, trace, row, vec):
     assert actual[:9] == expected and actual[9] != 0, (actual, expected)
     result = {READY: "ready", TYPE_ERROR: "type error", SIZE_ERROR: "size error",
               TEST_ERROR: "test error"}[status]
+    ready = status == READY
+    if ready not in staged_runs:
+        record, copied = boot(blob, little, words, staged_image())
+        assert record[:9] == expected and copied == ready, (record, copied, ready)
+        staged_runs.add(ready)
+        result += ", staged image " + ("copied" if copied else "left in the SRAM")
     print(f'{row["trace"]:22} {len(words):4} ordered 32-bit DDR accesses, {result}')
     return len(words)
 
@@ -196,9 +232,12 @@ def main():
     traces = args.handoff / "traces"
     cases = [r for r in read_rows(traces / "index.csv") if r["case"].startswith(args.profile + "-")]
     assert cases
-    total = sum(check(blob, little, build_id, traces / (r["trace"] + ".csv"), r, vectors[r["case"]])
+    staged_runs = set()
+    total = sum(check(blob, little, build_id, traces / (r["trace"] + ".csv"), r, vectors[r["case"]],
+                      staged_runs)
                 for r in cases)
-    print(f"{args.profile} passed {len(cases)} boots, {total} transactions")
+    print(f"{args.profile} passed {len(cases)} boots, {total} transactions, "
+          f"staged copies checked for {', '.join(sorted('ready' if r else 'failed' for r in staged_runs))}")
 
 
 if __name__ == "__main__":

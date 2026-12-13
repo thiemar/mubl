@@ -1,11 +1,18 @@
 /*
- * The SG2002 has no flash: the application region is SRAM, "erased" to 0xFF and "programmed" by
- * plain stores (the small core's data cache is off, so they reach the SRAM at once).  It keeps its
- * contents across a restart of µBL (hal_reset resets only the small core) but not across a reset
- * of the chip, after which the boot ROM loads fip.bin again: an application can travel in fip.bin
- * after µBL (tools/sg2002_fip.py make --app) and is then found here at start.
+ * The SG2002 has no flash: the application region is RAM, "erased" to 0xFF and "programmed" by
+ * plain stores (the small core's data cache is off, so they reach the memory at once).
+ *
+ * On the LicheeRV Nano the region is in the DDR (boards/licheervnano/board.h), where the
+ * application also runs.  The big core trains the DDR at a cold start while µBL starts on the
+ * small core; until training has ended, and for good if it failed, the region is not there and
+ * every erase and program is refused (sg2002_app_ready).  The DDR keeps the application across a
+ * restart of the small core (µBL's or the application's) but not across a reset of the chip, which
+ * trains it again: an application can travel in fip.bin after µBL (tools/sg2002_fip.py make --app),
+ * and the big core copies it from the SRAM to the region before it reports the DDR ready (park.c).
+ * A board may keep the region in SRAM instead, where it lasts until the chip resets.
  */
 #include "sg2002.h"
+#include "app_region.h"
 
 #define SECTOR 4096U
 
@@ -15,7 +22,8 @@ MUBL_STATIC_ASSERT(MUBL_APP_BASE % SECTOR == 0 && MUBL_APP_SIZE % SECTOR == 0,
 
 static bool inside(uint32_t addr, uint32_t align)
 {
-    return addr >= MUBL_APP_BASE && addr - MUBL_APP_BASE < MUBL_APP_SIZE && addr % align == 0U;
+    return addr >= MUBL_APP_BASE && addr - MUBL_APP_BASE < MUBL_APP_SIZE && addr % align == 0U &&
+           sg2002_app_ready();
 }
 
 void hal_flash_sector(uint32_t addr, uint32_t* start, uint32_t* end)

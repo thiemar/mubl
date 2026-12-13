@@ -12,6 +12,7 @@
  * is followed by a fence, not only preceded by one.
  */
 #include "sg2002.h"
+#include "app_region.h"
 #include "ddr/ddr.h"
 #include "mubl_sg2002.h"
 
@@ -75,9 +76,36 @@ __attribute__((noreturn)) static void wait_for_jobs(void)
 }
 
 #if DDR_BUILD != 0
+#if SG2002_APP_IN_DDR && defined(MUBL_SG2002_STAGE_ADDR)
+#ifndef MUBL_SG2002_DDR_EXPECTED_MIB
+#error "an application region in the DDR needs the board's MUBL_SG2002_DDR_EXPECTED_MIB"
+#endif
+MUBL_STATIC_ASSERT(MUBL_SG2002_STAGE_ADDR % 8U == 0 && MUBL_SG2002_STAGE_SIZE % 8U == 0,
+                   "the staging window is copied in 8-byte words");
+MUBL_STATIC_ASSERT((uint64_t)(MUBL_APP_BASE - MUBL_SG2002_DDR_BASE) + MUBL_APP_SIZE <=
+                   (uint64_t)MUBL_SG2002_DDR_EXPECTED_MIB << 20, "a READY DDR holds the region");
+
+/* A cold start only, before the DDR is reported ready.  The boot ROM loaded fip.bin's BL2 into
+ * the SRAM: µBL, and after it any application tools/sg2002_fip.py make --app put there, in the
+ * staging window.  One whose entry lies in the application region moves to the DDR, where µBL then
+ * finds it; anything else in the window is left alone, and so is the region, which holds what
+ * training left in it. */
+static void copy_staged_app(void)
+{
+    const volatile uint32_t* header = (const volatile uint32_t*)(uintptr_t)MUBL_SG2002_STAGE_ADDR;
+    const uint32_t entry = header[1];
+    if (entry < MUBL_APP_BASE || entry - MUBL_APP_BASE >= MUBL_APP_SIZE || (entry & 1U) != 0U) return;
+    const uint32_t bytes = MUBL_SG2002_STAGE_SIZE < MUBL_APP_SIZE ? MUBL_SG2002_STAGE_SIZE : MUBL_APP_SIZE;
+    const uint32_t words = bytes / 8U;
+    const volatile uint64_t* from = (const volatile uint64_t*)(uintptr_t)MUBL_SG2002_STAGE_ADDR;
+    volatile uint64_t* to = (volatile uint64_t*)(uintptr_t)MUBL_APP_BASE;
+    for (uint32_t i = 0; i < words; i++) to[i] = from[i];
+}
+#endif
+
 /* Trains the DDR (destructive; the small core runs from the SRAM and uses none of it) and
- * publishes the result.  The size is published only after both final tests, the monitor start
- * and the board's own size check. */
+ * publishes the result.  The size is published only after both final tests, the monitor start,
+ * the board's own size check and the copy of a staged application. */
 static void train_ddr(void)
 {
     sg2002_ddr_info_t info;
@@ -102,6 +130,9 @@ static void train_ddr(void)
     PARK->ddr_rate = info.rate;
     PARK->ddr_size_word = info.size_word;
     PARK->ddr_ticks = ticks > UINT32_MAX ? UINT32_MAX : (uint32_t)ticks;
+#if SG2002_APP_IN_DDR && defined(MUBL_SG2002_STAGE_ADDR)
+    if (status == MUBL_SG2002_DDR_READY) copy_staged_app();
+#endif
     fence();
     PARK->ddr_status = status;
     fence();

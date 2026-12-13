@@ -4,12 +4,20 @@
  *
  * Time is the `time` CSR (the 25 MHz crystal), so nothing needs an interrupt: µBL runs with
  * interrupts off.  hal_reset restarts µBL alone: the small core resets itself and starts again at
- * mubl_little_entry, while the SRAM (application, handoff block) and the big core's loop stay as
+ * mubl_little_entry, while the memory (application, handoff block) and the big core's loop stay as
  * they are.  The application starts on the small core with interrupts off, the instruction cache
  * on (invalidated), the data cache off, and the clocks at the operating point sg2002_clock_init
  * set; µBL does not undo the chip set-up it did for it.
+ *
+ * With the application region in the DDR (flash.c), µBL first waits for the big core to finish
+ * training it, and reads the region only once the DDR is ready: before that, and if training
+ * failed, hal_guarded fails as a flash with an uncorrectable error would, so µBL finds no
+ * application and waits for one, which it then cannot store.
  */
 #include "sg2002.h"
+#include "app_region.h"
+
+#define DDR_WAIT_MS 200U                 /* training and the staged copy take under 10 ms */
 
 static uint64_t time0;
 #ifdef MUBL_LED_PIN
@@ -32,9 +40,11 @@ static uint32_t bit(uint32_t pin)
 
 /* ---- System ---------------------------------------------------------------------------------- */
 
+/* Every guarded access is to the application region (image.c, update.c, proto_serial.c). */
 bool hal_guarded(void (*fn)(void*), void* arg)
 {
-    fn(arg);                          /* SRAM has no ECC faults to catch */
+    if (!sg2002_app_ready()) return false;       /* the DDR is not there (yet) */
+    fn(arg);                          /* SRAM and the DDR have no ECC faults to catch */
     return true;
 }
 
@@ -113,10 +123,24 @@ void hal_reset(void)
     }
 }
 
+/* A cold start trains the DDR on the big core while µBL starts here (6 ms on the Nano, plus the
+ * copy of an application staged in fip.bin): wait for the result before µBL looks for the
+ * application, but not for ever (a big core stuck in training leaves the region refused). */
+static void wait_for_ddr(void)
+{
+#if SG2002_APP_IN_DDR
+    const uint64_t until = sg_time() + (uint64_t)DDR_WAIT_MS * (TIME_HZ / 1000U);
+    while (mubl_sg2002_ddr_status() == MUBL_SG2002_DDR_TRAINING && sg_time() < until) {
+        hal_watchdog_refresh();
+    }
+#endif
+}
+
 void hal_init(void)
 {
     time0 = sg_time();
     watchdog_init();
+    wait_for_ddr();
 #ifdef MUBL_HOLD_PIN
     REG32(PINMUX + MUBL_SG_PIN_MUX(MUBL_HOLD_PIN)) = MUBL_SG_PIN_FN(MUBL_HOLD_PIN);
     REG32(gpio(MUBL_HOLD_PIN) + GPIO_DDR) &= ~bit(MUBL_HOLD_PIN);

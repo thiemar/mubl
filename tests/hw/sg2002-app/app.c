@@ -1,14 +1,15 @@
 /*
  * Hardware test application for an SG2002 µBL board (LicheeRV Nano).
  *
- * It runs where µBL starts it: on the small C906, from SRAM, interrupts off, data cache off.  It
+ * It runs where µBL starts it: on the small C906, from the board's application region (the DDR on
+ * the Nano, the first 2 MiB of which, image and RAM, are its own), interrupts off, data cache off.  It
  * brings up USB with µBL's own driver as a CDC-ACM device with the product string "mubl test app"
  * and answers keys on that port:
  *   i  report: version, board, what the bootloader handed over, uptime, both cores' clocks, and
  *      what the DDR training left in the park block
  *   d  check DDR data and address bits at sparse offsets (temporarily overwrites these words)
- *   D  test all of the DDR from the big core: every 64-bit word holds a value of its own address,
- *      then its complement (overwrites the whole DDR; takes seconds)
+ *   D  test the DDR from the big core: every 64-bit word holds a value of its own address, then
+ *      its complement (overwrites all of it but this program's own; takes seconds)
  *   V  check, reading only, that the DDR still holds what D left there (after `r`, say)
  *   j  run a job on the big core (µBL's park block): its hart, ISA, clock
  *   x  run a job that traps on the big core, then a good one: the big core must survive the trap
@@ -82,19 +83,31 @@ static inline uint64_t ddr_pattern(uint64_t i, uint64_t flip)
     return (i * 0x9E3779B97F4A7C15ULL) ^ flip;
 }
 
-/* Writes every word of the first `bytes` of the DDR, then reads it all back, once with the
+/* The DDR the tests may overwrite: all of it but this program, its RAM and its stack (the linker
+ * script's TEST_DDR_BASE, past _estack, when this program lives in the DDR). */
+extern char _test_ddr_base[];
+#define TEST_BASE ((uintptr_t)_test_ddr_base)
+
+static uint64_t test_bytes(void)
+{
+    const uint64_t bytes = mubl_sg2002_ddr_size();
+    const uint64_t skip = TEST_BASE - MUBL_SG2002_DDR_BASE;
+    return bytes > skip ? bytes - skip : 0U;
+}
+
+/* Writes every word of the first `bytes` of the test DDR, then reads it all back, once with the
  * pattern and once with its complement.  Returns 0, or the address of the first word that read
  * back wrong (the big core's data cache is off: every access reaches the DDR). */
 static uint64_t big_ddr_test(uint64_t bytes)
 {
-    volatile uint64_t* const ram = (volatile uint64_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    volatile uint64_t* const ram = (volatile uint64_t*)TEST_BASE;
     const uint64_t words = bytes / 8U;
     for (uint64_t flip = 0; flip != 2U; flip++) {
         const uint64_t mask = flip ? ~0ULL : 0ULL;
         for (uint64_t i = 0; i < words; i++) ram[i] = ddr_pattern(i, mask);
         __asm__ volatile("fence rw, rw" ::: "memory");
         for (uint64_t i = 0; i < words; i++) {
-            if (ram[i] != ddr_pattern(i, mask)) return MUBL_SG2002_DDR_BASE + 8U * i;
+            if (ram[i] != ddr_pattern(i, mask)) return TEST_BASE + 8U * i;
         }
     }
     return 0;
@@ -103,9 +116,9 @@ static uint64_t big_ddr_test(uint64_t bytes)
 /* Reads back what big_ddr_test leaves (its second pass), writing nothing. */
 static uint64_t big_ddr_verify(uint64_t bytes)
 {
-    volatile uint64_t* const ram = (volatile uint64_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    volatile uint64_t* const ram = (volatile uint64_t*)TEST_BASE;
     for (uint64_t i = 0; i < bytes / 8U; i++) {
-        if (ram[i] != ddr_pattern(i, ~0ULL)) return MUBL_SG2002_DDR_BASE + 8U * i;
+        if (ram[i] != ddr_pattern(i, ~0ULL)) return TEST_BASE + 8U * i;
     }
     return 0;
 }
@@ -262,18 +275,18 @@ static void report(void)
     flush_line();
 }
 
-/* The program, its stack, USB buffers and the big core all remain in SRAM.  Check
- * each address bit against the base, then the last word.  Save and restore the
- * sampled words, but use this only when nothing else needs the contents. */
+/* Above the program, its RAM and its stack: check each address bit against the base, then the
+ * last word.  Save and restore the sampled words, but use this only when nothing else needs the
+ * contents. */
 static void ddr_check(void)
 {
-    const uint64_t bytes = mubl_sg2002_ddr_size();
+    const uint64_t bytes = test_bytes();
     if (!bytes || !mubl_sg2002_big_ready()) {
         add("DDR unavailable or big core busy\r\n");
         flush_line();
         return;
     }
-    volatile uint32_t* const ram = (volatile uint32_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    volatile uint32_t* const ram = (volatile uint32_t*)TEST_BASE;
     const uint32_t words = (uint32_t)(bytes / 4U);
     uint32_t index[32] = {0}, saved[32];
     unsigned n = 1;
@@ -299,7 +312,7 @@ static void ddr_check(void)
         add(" words passed\r\n");
     } else {
         add(" words, first mismatch at ");
-        add_hex(MUBL_SG2002_DDR_BASE + 4U * index[bad], 8);
+        add_hex(TEST_BASE + 4U * index[bad], 8);
         add("\r\n");
     }
     flush_line();
@@ -308,7 +321,7 @@ static void ddr_check(void)
 /* D (write = true) or V. */
 static void ddr_full_test(bool write)
 {
-    const uint64_t bytes = mubl_sg2002_ddr_size();
+    const uint64_t bytes = test_bytes();
     if (!bytes) {
         add("DDR unavailable\r\n");
         flush_line();

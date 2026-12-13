@@ -96,9 +96,11 @@ while ((s = mubl_sg2002_ddr_status()) == MUBL_SG2002_DDR_TRAINING && now_ms() - 
 const uint64_t bytes = mubl_sg2002_ddr_size();    /* 0: stay in SRAM */
 ```
 
-The application runs from SRAM, as before, and uses the DDR for data.  µBL leaves both data caches
-off, so the DDR is uncached.  An application that caches it, or gives it to a DMA master, keeps the
-two cores and the DMA coherent itself.
+On the LicheeRV Nano the application itself runs from the DDR (boards/licheervnano/board.h): µBL
+waits for training to end before it looks for one, and once the DDR is ready the application can
+take it for granted.  A board that keeps its application in SRAM uses the DDR for data only, and
+polls as above.  µBL leaves both data caches off, so the DDR is uncached.  An application that
+caches it, or gives it to a DMA master, keeps the two cores and the DMA coherent itself.
 
 ## Building
 
@@ -107,7 +109,7 @@ The board's `board.mk` sets `DDR_PLATFORM` and `DDR_CFG`.  For the LicheeRV Nano
 
 ```sh
 make BOARD=licheervnano                                                 # DDR3-1866
-make BOARD=licheervnano BUILD=build/licheervnano-sram DDR_CFG=none      # no DDR
+make BOARD=licheervnano BUILD=build/licheervnano-sram DDR_CFG=none      # no DDR (and so no application)
 ```
 
 | `DDR_CFG` | `DDR_BUILD` | Families | Profile |

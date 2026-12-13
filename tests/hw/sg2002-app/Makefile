@@ -1,4 +1,5 @@
-# Test application for the SG2002 bootloader board: it runs on the small C906 from SRAM, brings up
+# Test application for the SG2002 bootloader board: it runs on the small C906 from the board's
+# application region (the DDR on the LicheeRV Nano), brings up
 # USB with µBL's own driver (product "mubl test app"), measures both cores' clocks and runs jobs on
 # the big core through µBL's park block.
 #   make [BOARD=licheervnano] [APP_VERSION=n]  -> build/<board>-v<n>/app.{bin,apj}

@@ -273,7 +273,7 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
 | `h735-node` | STM32H735 | USB (OTG_HS), DroneCAN over CAN FD, serial | direct SMPS; check against your board |
 | `h735g-dk` | STM32H735IG (ST STM32H735G-DK) | USB (OTG_HS) | direct SMPS; LED1, user button |
-| `licheervnano` | Sophgo SG2002 (Sipeed LicheeRV Nano) | USB | runs from SRAM on the small C906: 32 KiB bootloader, 160 KiB app, 60 KiB RAM; builds `fip.bin` ([SG2002](#sg2002)) |
+| `licheervnano` | Sophgo SG2002 (Sipeed LicheeRV Nano) | USB | runs from SRAM on the small C906 (32 KiB); the application runs from the DDR (1 MiB image, 255 MiB RAM); builds `fip.bin` ([SG2002](#sg2002)) |
 | `tbs-lucid-h7` | STM32H743 (TBS Lucid H7) | USB (OTG_FS), DroneCAN (FDCAN1), serial (UART7) | ArduPilot layout and board ID (variants by `MUBL_BOARD_ID`); parameter sectors kept; boots images without a descriptor (`MUBL_RAW_IMAGES`) |
 
 The settings and their defaults are in [src/mubl_config.h](src/mubl_config.h).  The ones every
@@ -326,30 +326,38 @@ one, and leaves the result for the application.
   starts the small C906 and runs there; the big core trains the DDR and then waits in µBL's park
   block for jobs an application can give it (`app/mubl_sg2002.h`).  µBL writes no eFuses (Sophgo's FSBL, which it
   replaces as BL2, does on every boot: `lock_efuse_chipsn`).
-- **Memory.**  32 KiB µBL at 0x0C000000, 160 KiB application at 0x0C008000, 60 KiB RAM at
-  0x0C030000 (handoff block, then µBL's data and stack, or the application's), 4 KiB park block at
-  0x0C03F000 (the big core's job queue and stack, and the DDR record).
+- **Memory.**  In the TPU SRAM: 32 KiB µBL at 0x0C000000, a 160 KiB staging window at 0x0C008000
+  (an application that travels in `fip.bin`), 60 KiB RAM at 0x0C030000 (handoff block, then µBL's
+  data and stack), 4 KiB park block at 0x0C03F000 (the big core's job queue and stack, and the DDR
+  record).  In the DDR: the 1 MiB application image at 0x80000000 and 255 MiB of application RAM
+  at 0x80100000 (`MUBL_STACK_RAM`).  The SRAM is also the TPU's local memory: an application that
+  runs the TPU takes it over, and puts µBL and the park block back before it restarts µBL.
 - **DDR.**  `src/hal/sg2002/ddr` ([docs/sg2002-ddr.md](docs/sg2002-ddr.md)) trains the DDR3 in the
   SG2002's package: 256 MiB at 0x80000000, 1866 MT/s (`DDR_CFG` in `board.mk`; `DDR_CFG=none`
-  builds µBL without it).  It runs on the big core after the small core has started µBL, so µBL
-  waits for none of it, and a memory that fails, or never answers, leaves µBL as it was.  The
-  result goes to the park block's DDR record: `mubl_sg2002_ddr_status()` (training, ready, or why
-  not) and `mubl_sg2002_ddr_size()`.  Training takes 6 ms (measured).  Only a cold start trains:
-  a restart of µBL or the application keeps the DDR and what is in it.  The application still runs
-  from SRAM and uses the DDR for data, uncached unless it manages the caches itself.
-- **The "flash" is SRAM.**  An erase fills with 0xFF and programming stores 8 bytes at a time.  An
-  application survives a restart of µBL (`hal_reset` resets the small core alone) but not a chip
-  reset, after which the ROM loads `fip.bin` again; to keep one, put it in `fip.bin` after µBL
-  (`tools/sg2002_fip.py make -o fip.bin --bl2 mubl.bin --app app.bin`, or µcore's
-  `COMBINED_IMAGE`).
+  builds µBL without it, which on the Nano leaves no application region).  It runs on the big
+  core after the small core has started µBL; µBL waits for the result (up to 200 ms) before it
+  first looks at the application.  The result goes to the park block's DDR record: `mubl_sg2002_ddr_status()`
+  (training, ready, or why not) and `mubl_sg2002_ddr_size()`.  Training takes 6 ms (measured).
+  Only a cold start trains: a restart of µBL or the application keeps the DDR and what is in it.
+  A memory that fails, or never answers, leaves µBL without an application region: it reads as a
+  flash error, so µBL finds no application and refuses to store one.
+- **The "flash" is the DDR.**  An erase fills with 0xFF and programming stores 8 bytes at a time
+  (the small core's data cache is off, so they reach the memory at once).  An application survives
+  a restart of µBL (`hal_reset` resets the small core alone) but not a chip reset, after which the
+  ROM loads `fip.bin` again and the DDR is trained again; to keep one, put it in `fip.bin` after
+  µBL (`tools/sg2002_fip.py make -o fip.bin --bl2 mubl.bin --app app.bin`, or µcore's
+  `COMBINED_IMAGE`): the ROM loads it into the staging window, and the big core copies it to the
+  DDR at a cold start once training has passed, before it reports the DDR ready.  A board can keep
+  the application region in SRAM instead (`MUBL_APP_BASE` after µBL, no staging window).
 - **Images.**  The first two words are the initial stack pointer and the entry address, then the
-  descriptor at offset 8; µBL checks that both point into the application's RAM and image.  The
-  application starts on the small core in machine mode with interrupts off, the instruction cache
-  on and the data cache off (so memory shared with the big core needs no cache maintenance).
+  descriptor at offset 8; µBL checks that both point into the application's RAM (µBL's or the
+  DDR's) and image.  The application starts on the small core in machine mode with interrupts off,
+  the instruction cache on and the data cache off (so memory shared with the big core needs no
+  cache maintenance).
 - **USB.**  The SoC's DWC2 OTG core (4.20a, its own PHY), polled, through `usb_otg.c`; 0483:5740
   with the board's product string, as on the STM32 boards, and the same stay rule: with a host
   attached µBL stays after any reset until the host sends BOOT.  `uploader.py` identifies the board
-  as 2002 with 160 KiB.
+  as 2002 with 1024 KiB.
 - **Watchdog.**  Watchdog 0 with `TOP_SYS_CTRL` bit 2 set resets the whole chip on a timeout: the
   ROM starts again and loads `fip.bin` (measured).
 - **C906 stores.**  A store can stay in its core's store buffer indefinitely (measured: 0.2 s and
@@ -494,7 +502,7 @@ DFU loader and started from it:
 
 `tests/hw/sg2002-app` is a test application for `licheervnano` with a USB console (product "mubl
 test app"): `i` (handoff, both cores' clocks, the DDR record), `d` (DDR at sparse addresses), `D`
-(all of the DDR, from the big core), `j` and `x` (jobs on the big core, the second trapping), `r`,
+(the DDR above the application's own 2 MiB, from the big core), `j` and `x` (jobs on the big core, the second trapping), `r`,
 `b`, and `w` (a watchdog reset of the chip); `make` there gives `build/licheervnano-v1/app.apj`.
 Run on a Sipeed LicheeRV Nano on 2026-12-12, µBL loaded over USB by `sg2002_usb_boot.py`:
 
@@ -531,11 +539,12 @@ With DDR training (`DDR_CFG=ddr3_1866_x16`, the board's default), on 2026-12-13:
   written from the reference manuals, not checked against silicon.
 - SRXL2 updates use µBL's own packet; no Spektrum tool speaks it.
 - No signed images and no rollback: an interrupted update leaves the bootloader waiting for another.
-- SG2002: USB only; the application runs from SRAM (160 KiB, 60 KiB RAM) and can use the DDR for
-  data only.  DDR training has run on one board only.
-  An uploaded application is lost at a chip reset unless it travels in `fip.bin`.  After a boot from `fip.bin`, `GET_CRC` also
-  covers the SRAM past the image, which the ROM did not clear, so it matches the image only after
-  an erase and program (as `uploader.py` does).  Booting from the SD card and the user key as a hold
-  input are untried.
+- SG2002: USB only; the application runs from the DDR, so a board whose DDR fails to train has
+  none (µBL still enumerates and reports it).  DDR training has run on one board only.  An uploaded
+  application is lost at a chip reset unless it travels in `fip.bin`, which limits that one to
+  160 KiB.  After a boot from `fip.bin`, `GET_CRC` also covers the region past the image, which
+  holds what training and the ROM left there, so it matches the image only after an erase and
+  program (as `uploader.py` does).  Booting from the SD card and the user key as a hold input are
+  untried.
 - An erase blocks the main loop (up to a few seconds per H7 sector); links are not serviced meanwhile
   (USB control requests from the host wait for it).

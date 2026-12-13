@@ -53,11 +53,25 @@ SECTIONS
 }
 
 ASSERT(_estack - _ebss >= MUBL_MIN_STACK, "less than MUBL_MIN_STACK bytes left for the stack")
-ASSERT(MUBL_APP_BASE == MUBL_FLASH_BASE + MUBL_BL_SIZE, "the application must follow the bootloader")
 #if MUBL_RISCV
-/* SG2002: the big core's park block (stack and job queue) lies outside µBL and the application. */
+/* SG2002: the application follows µBL in the SRAM, or lies in the DDR at 0x80000000 (and one that
+ * travels in fip.bin waits in a staging window after µBL until the big core copies it there).  The
+ * big core's park block (stack and job queue) lies outside µBL, the application, the staging
+ * window and µBL's RAM. */
+ASSERT(MUBL_APP_BASE == MUBL_FLASH_BASE + MUBL_BL_SIZE || MUBL_APP_BASE >= 0x80000000,
+       "the application must follow the bootloader or lie in the DDR")
 ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_RAM_BASE + MUBL_RAM_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_RAM_BASE,
        "the park block overlaps the RAM")
-ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_APP_BASE + MUBL_APP_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_FLASH_BASE,
-       "the park block overlaps the bootloader or application")
+ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_FLASH_BASE + MUBL_BL_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_FLASH_BASE,
+       "the park block overlaps the bootloader")
+ASSERT(MUBL_SG2002_PARK_ADDR >= MUBL_APP_BASE + MUBL_APP_SIZE || MUBL_SG2002_PARK_ADDR + MUBL_SG2002_PARK_SIZE <= MUBL_APP_BASE,
+       "the park block overlaps the application")
+#ifdef MUBL_SG2002_STAGE_ADDR
+ASSERT(MUBL_SG2002_STAGE_ADDR >= MUBL_FLASH_BASE + MUBL_BL_SIZE &&
+       MUBL_SG2002_STAGE_ADDR + MUBL_SG2002_STAGE_SIZE <= MUBL_RAM_BASE &&
+       MUBL_SG2002_STAGE_ADDR + MUBL_SG2002_STAGE_SIZE <= MUBL_SG2002_PARK_ADDR,
+       "the staging window must lie between µBL and its RAM, below the park block")
+#endif
+#else
+ASSERT(MUBL_APP_BASE == MUBL_FLASH_BASE + MUBL_BL_SIZE, "the application must follow the bootloader")
 #endif

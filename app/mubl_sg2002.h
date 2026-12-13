@@ -16,6 +16,15 @@
  * bootloader board's value (boards/<board>/board.h) before including this header, and keep the
  * park block, and µBL itself (the loop's code), out of the application's memory.
  *
+ * An application that runs from the DDR may take the whole SRAM (for the TPU, whose local memory
+ * it is) if it first moves the big core out of µBL's loop and puts everything back before it
+ * resets the small core, since µBL starts again from the SRAM: post a job that saves the loop's
+ * context (its return address, stack pointer, callee-saved registers and mtvec), moves to a stack
+ * and trap vector of the application's and waits there; copy out µBL (MUBL_FLASH_BASE,
+ * MUBL_BL_SIZE), the handoff block and the park block; before the reset, stop every DMA master
+ * that may write the SRAM, copy them back, then let the job restore the context and return, so
+ * that the loop sees it done.  µcore's chip/sg2002/sram.cpp and big_core.S do this.
+ *
  *   mubl_sg2002_big_ready()        the big core is parked and free for a job
  *   mubl_sg2002_big_run(job, arg)  start job(arg) on the big core; false if it is not free
  *   mubl_sg2002_big_poll(&result)  MUBL_SG2002_BIG_RUNNING, _DONE (result set) or _FAULT

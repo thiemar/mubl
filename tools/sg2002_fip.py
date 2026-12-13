@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot images (fip.bin) for the Sophgo SG2002 (CV181x) boot ROM, and their checks.
 
-    sg2002_fip.py make -o fip.bin --bl2 mubl.bin [--app app.bin]      BL2 only (runs from SRAM)
+    sg2002_fip.py make -o fip.bin --bl2 mubl.bin [--app app.bin]      BL2 only (µBL runs from SRAM)
     sg2002_fip.py make -o fip.bin --bl2 fsbl.bin --monitor m.bin --monitor-runaddr 0x80000000
                        [--loader-2nd u.bin | --loader-2nd-stub 0x80100000] [--blcp-2nd b.bin ...]
     sg2002_fip.py info fip.bin                                        print and check every field
@@ -9,8 +9,10 @@
 The ROM reads param1, then BL2 into TPU SRAM at 0x0C000000 and runs it in machine mode on the big
 C906 (its first word jumps over a 32-byte header).  µBL for the SG2002 (boards/licheervnano) is BL2
 itself and runs from SRAM; --app appends an application image at --app-offset (µBL's
-MUBL_BL_SIZE, 32 KiB by default), where µBL finds it at start.  On the LicheeRV Nano's stock card
-BL2 is Sophgo's FSBL instead: it initialises DDR, reads param2 and loads the images it names
+MUBL_BL_SIZE, 32 KiB by default).  An application linked for the SRAM after µBL runs there; one
+linked for the DDR (the Nano's layout) waits there, in µBL's staging window (160 KiB), and µBL's
+big core copies it to the DDR once training has passed, so that µBL finds it.  On the LicheeRV
+Nano's stock card BL2 is Sophgo's FSBL instead: it initialises DDR, reads param2 and loads the images it names
 through the ROM's loader (from the boot medium, or over USB with sg2002_usb_boot.py), then jumps to
 MONITOR in machine mode.
 
@@ -288,7 +290,11 @@ def main(argv=None):
     mk.add_argument('--blcp-2nd', help='image for the small C906 core')
     mk.add_argument('--blcp-2nd-runaddr', type=_auto_int)
     mk.add_argument('--ddr-param', help='DDR parameter block (the CV181x FSBL does not read one)')
-    mk.add_argument('--app', help='application image to load after BL2 (µBL), at --app-offset')
+    mk.add_argument('--app', help='application image to load after BL2 (µBL), at --app-offset '
+                    '(in the SRAM; µBL copies one linked for the DDR there at a cold start)')
+    mk.add_argument('--app-end', type=_auto_int, default=0x30000,
+                    help='where the SRAM the application may fill ends, from the start of BL2 '
+                    '(default 0x30000: µBL\'s RAM starts there)')
     mk.add_argument('--app-offset', type=_auto_int, default=0x8000,
                     help='where the application starts, from the start of BL2 (default 0x8000)')
     info = sub.add_parser('info', help='print and check fip.bin')
@@ -316,6 +322,8 @@ def main(argv=None):
         if len(bl2) > args.app_offset:
             ap.error('BL2 is %d bytes, longer than --app-offset 0x%x' % (len(bl2), args.app_offset))
         bl2 = bl2 + b'\xff' * (args.app_offset - len(bl2)) + read(args.app)
+        if len(bl2) > args.app_end:
+            ap.error('the application ends at 0x%x, past --app-end 0x%x' % (len(bl2), args.app_end))
     fip = make_fip(bl2, read(args.blcp) or b'', monitor=read(args.monitor),
                    monitor_runaddr=args.monitor_runaddr, loader_2nd=loader_2nd,
                    blcp_2nd=read(args.blcp_2nd), blcp_2nd_runaddr=args.blcp_2nd_runaddr,
