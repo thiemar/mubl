@@ -1,5 +1,5 @@
 /*
- * The big C906: after the boot ROM starts µBL there, it sets the clocks, starts the small C906
+ * The big C906: after the boot ROM starts µBL there, it trains DDR, sets clocks, starts the small C906
  * (where µBL runs) and then waits in this file's loop for jobs (app/mubl_sg2002.h).
  *
  * Everything here before the small core starts runs before .data and .bss exist: it uses only
@@ -10,10 +10,14 @@
  * is followed by a fence, not only preceded by one.
  */
 #include "sg2002.h"
+#include "ddr/ddr.h"
 #include "mubl_sg2002.h"
 
 #define PARK mubl_sg2002_park()
 #define POLL_TICKS (TIME_HZ / 500000U)          /* 2 µs between looks at the block */
+
+MUBL_STATIC_ASSERT(offsetof(mubl_sg2002_park_t, ddr_magic) == 88, "preserve the job and fault ABI");
+MUBL_STATIC_ASSERT(sizeof(mubl_sg2002_park_t) + 1024 <= MUBL_SG2002_PARK_SIZE, "big-core stack too small");
 
 extern char mubl_little_entry[];
 
@@ -31,11 +35,12 @@ static void dcache_off(void)
 static void start_little(void)
 {
     const uintptr_t entry = (uintptr_t)mubl_little_entry;
-    REG32(SOFT_CPU_RSTN) &= ~CPU_RST_CPUSYS2;
     REG32(SEC_C906L_CTRL) |= SEC_C906L_BOOT_ADDR_EN;
     REG32(SEC_C906L_ADDR_LO) = (uint32_t)entry;
     REG32(SEC_C906L_ADDR_HI) = (uint32_t)((uint64_t)entry >> 32);
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
     REG32(SOFT_CPU_RSTN) |= CPU_RST_CPUSYS2;
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
 }
 
 /* Orders what came before and pushes it out of the store buffer, for the other core to see. */
@@ -65,12 +70,43 @@ __attribute__((noreturn)) static void wait_for_jobs(void)
     }
 }
 
+/* Keep the SRAM loader usable after a rejected device or an unexpected size.  Publish
+ * capacity only after the last BIST, monitor start and a valid board-specific size. */
+static void cold_ddr(void)
+{
+    sg2002_ddr_info_t info;
+    const int result = sg2002_ddr_boot(&info);
+    uint32_t status = MUBL_SG2002_DDR_OFF;
+    if (result == SG2002_DDR_UNSUPPORTED) {
+        status = MUBL_SG2002_DDR_TYPE_ERROR;
+    } else if (result != SG2002_DDR_OK) {
+        status = MUBL_SG2002_DDR_SIZE_ERROR;
+    } else if (info.size_word != 0) {
+        status = MUBL_SG2002_DDR_READY;
+#ifdef MUBL_SG2002_DDR_EXPECTED_MIB
+        if ((1U << info.size_word) != MUBL_SG2002_DDR_EXPECTED_MIB) status = MUBL_SG2002_DDR_SIZE_ERROR;
+#endif
+    }
+    PARK->ddr_conf = info.conf;
+    PARK->ddr_efuse = info.efuse;
+    PARK->ddr_chip_id = info.chip_id;
+    PARK->ddr_vendor = info.vendor;
+    PARK->ddr_build = DDR_BUILD;
+    PARK->ddr_rate = info.rate;
+    PARK->ddr_size_word = info.size_word;
+    PARK->ddr_status = status;
+    PARK->ddr_magic = MUBL_SG2002_DDR_MAGIC;
+}
+
 __attribute__((noreturn, used)) void sg2002_big_main(void)
 {
     dcache_off();                     /* from here on what this core writes goes to the SRAM */
-    sg2002_clock_init();
+    REG32(SOFT_CPU_RSTN) &= ~CPU_RST_CPUSYS2;   /* no small-core traffic during BIST */
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
     volatile uint8_t* p = (volatile uint8_t*)PARK;
     for (uint32_t i = 0; i < sizeof(mubl_sg2002_park_t); i++) p[i] = 0;
+    cold_ddr();
+    sg2002_clock_init();
     PARK->state = MUBL_SG2002_BIG_IDLE;
     PARK->magic = MUBL_SG2002_PARK_MAGIC;
     fence();

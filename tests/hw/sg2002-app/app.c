@@ -5,6 +5,7 @@
  * brings up USB with µBL's own driver as a CDC-ACM device with the product string "mubl test app"
  * and answers keys on that port:
  *   i  report: version, board, what the bootloader handed over, uptime, both cores' clocks
+ *   d  check DDR data and address bits at sparse offsets (temporarily overwrites these words)
  *   j  run a job on the big core (µBL's park block): its hart, ISA, clock
  *   x  run a job that traps on the big core, then a good one: the big core must survive the trap
  *   r  detach and restart µBL (the small core alone resets; µBL boots this application again)
@@ -187,7 +188,70 @@ static void report(void)
     add_dec(p->jobs);
     add(", small-core faults ");
     add_dec(p->little_faults);
+    if (p->ddr_magic == MUBL_SG2002_DDR_MAGIC) {
+        add("\r\nDDR status ");
+        add_dec(p->ddr_status);
+        add(", usable MiB ");
+        add_dec(mubl_sg2002_ddr_size() >> 20);
+        add(", e ");
+        add_dec(p->ddr_size_word);
+        add(", build ");
+        add_dec(p->ddr_build);
+        add(", MT/s ");
+        add_dec(p->ddr_rate);
+        add(", vendor ");
+        add_dec(p->ddr_vendor);
+        add("\r\nconf ");
+        add_hex(p->ddr_conf, 8);
+        add(", eFuse ");
+        add_hex(p->ddr_efuse, 8);
+        add(", chip ");
+        add_hex(p->ddr_chip_id, 8);
+    }
     add("\r\n");
+    flush_line();
+}
+
+/* The program, its stack, USB buffers and the big core all remain in SRAM.  Check
+ * each address bit against the base, then the last word.  Save and restore the
+ * sampled words, but use this only when nothing else needs the contents. */
+static void ddr_check(void)
+{
+    const uint64_t bytes = mubl_sg2002_ddr_size();
+    if (!bytes || !mubl_sg2002_big_ready()) {
+        add("DDR unavailable or big core busy\r\n");
+        flush_line();
+        return;
+    }
+    volatile uint32_t* const ram = (volatile uint32_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    const uint32_t words = (uint32_t)(bytes / 4U);
+    uint32_t index[32] = {0}, saved[32];
+    unsigned n = 1;
+    for (uint32_t i = 1; i < words; i <<= 1) index[n++] = i;
+    index[n++] = words - 1U;
+    for (unsigned i = 0; i < n; i++) saved[i] = ram[index[i]];
+    __asm__ volatile("fence rw, rw" ::: "memory");
+    unsigned bad = n;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        const uint32_t seed = pass ? 0xAAAAAAAAU : 0x55555555U;
+        for (unsigned i = 0; i < n; i++) ram[index[i]] = seed ^ index[i];
+        __asm__ volatile("fence rw, rw" ::: "memory");
+        for (unsigned i = 0; i < n; i++) {
+            if (ram[index[i]] != (seed ^ index[i]) && bad == n) bad = i;
+        }
+        __asm__ volatile("fence rw, rw" ::: "memory");
+    }
+    for (unsigned i = 0; i < n; i++) ram[index[i]] = saved[i];
+    __asm__ volatile("fence rw, rw" ::: "memory");
+    add("DDR sparse check, ");
+    add_dec(n);
+    if (bad == n) {
+        add(" words passed\r\n");
+    } else {
+        add(" words, first mismatch at ");
+        add_hex(MUBL_SG2002_DDR_BASE + 4U * index[bad], 8);
+        add("\r\n");
+    }
     flush_line();
 }
 
@@ -254,6 +318,7 @@ int main(void)
         (void)hal_usb_poll();
         const int c = hal_usb_getc();
         if (c == 'i') report();
+        if (c == 'd') ddr_check();
         if (c == 'j') big_report();
         if (c == 'x') big_trap_test();
         if (c == 'r') restart(false);

@@ -7,7 +7,7 @@ BOARD ?= licheervnano
 TOOLCHAIN ?= $(wildcard $(ROOT)/../toolchains/riscv32-esp-elf-15.2.0_20251204-aarch64-apple-darwin/bin)
 CROSS ?= $(if $(TOOLCHAIN),$(TOOLCHAIN)/riscv32-esp-elf-,riscv64-unknown-elf-)
 APP_VERSION ?= 1
-GIT_HASH := 0x$(shell git -C $(ROOT) rev-parse --short=8 HEAD)
+GIT_HASH ?= 0x$(shell git -C $(ROOT) rev-parse --short=8 HEAD 2>/dev/null || echo 00000000)
 BUILD := build/$(BOARD)-v$(APP_VERSION)
 DEFS := -DMUBL_TEST_BOARD='"$(ROOT)/boards/$(BOARD)/board.h"' -DAPP_VERSION=$(APP_VERSION) -DGIT_HASH=$(GIT_HASH)
 INCLUDES := -I. -I$(ROOT)/src -I$(ROOT)/src/hal/sg2002 -I$(ROOT)/src/dronecan/classic -I$(ROOT)/app

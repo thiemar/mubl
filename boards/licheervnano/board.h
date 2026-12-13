@@ -5,7 +5,8 @@
  * µBL is BL2 of fip.bin: the boot ROM loads it into the TPU SRAM and starts it on the big C906
  * (from an SD card, or over USB from tools/sg2002_usb_boot.py when there is none).  µBL sets the
  * clocks, starts the small C906 and runs there; the big core waits for jobs (app/mubl_sg2002.h).
- * DDR is not set up.  The "flash" is SRAM: an application lasts until the chip resets, unless it
+ * Cold boot trains x16 DDR3 before system PLL setup.  DDR_CFG=none keeps DDR offline.
+ * The "flash" is SRAM: an application lasts until the chip resets, unless it
  * travels in fip.bin after µBL (tools/sg2002_fip.py make --app).
  *
  * TPU SRAM, 256 KiB at 0x0C000000:
@@ -30,6 +31,7 @@
 #define MUBL_RAM_SIZE (60 * 1024)
 #define MUBL_SG2002_PARK_ADDR 0x0C03F000
 #define MUBL_SG2002_PARK_SIZE 0x1000
+#define MUBL_SG2002_DDR_EXPECTED_MIB 256        /* Sipeed sg2002_licheervnano_sd/memmap.py */
 
 #define MUBL_USB 1
 #define MUBL_LINK_PRIORITY MUBL_LINK_USB

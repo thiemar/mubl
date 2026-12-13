@@ -1,1 +1,3 @@
 FAMILY := sg2002
+DDR_PLATFORM := cv181x
+DDR_CFG ?= ddr3_1866_x16

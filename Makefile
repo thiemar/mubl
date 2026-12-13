@@ -31,13 +31,40 @@ CPU := $(CPU_$(FAMILY))
 
 ifeq ($(FAMILY),sg2002)
 HAL := sg2002
+# DDR is compiled into BL2.  Board defaults live in board.mk. An empty value also disables DDR.
+DDR_PLATFORM ?= cv181x
+DDR_CFG ?= none
+DDR_FAMILY_cv180x := 180
+DDR_FAMILY_cv181x := 181
+DDR_PROFILE_none := 0
+DDR_PROFILE_ddr_auto_x16 := 1
+DDR_PROFILE_ddr2_1333_x16 := 1333
+DDR_PROFILE_ddr3_1600_x16 := 1600
+DDR_PROFILE_ddr3_1866_x16 := 1866
+DDR_PROFILE_ddr3_2133_x16 := 2133
+DDR_FAMILY_ID := $(DDR_FAMILY_$(strip $(DDR_PLATFORM)))
+DDR_BUILD_ID := $(DDR_PROFILE_$(or $(strip $(DDR_CFG)),none))
+ifeq ($(DDR_FAMILY_ID),)
+$(error Unknown DDR_PLATFORM '$(DDR_PLATFORM)')
+endif
+ifeq ($(DDR_BUILD_ID),)
+$(error Unknown DDR_CFG '$(DDR_CFG)')
+endif
+ifeq ($(DDR_FAMILY_ID)-$(DDR_BUILD_ID),180-1600)
+$(error DDR3-1600 requires cv181x)
+endif
+DDR_FLAGS := -DDDR_FAMILY=$(DDR_FAMILY_ID) -DDDR_BUILD=$(DDR_BUILD_ID)
+DDR_PATH := src/hal/sg2002/ddr
 # No gp-relative addressing (-mno-relax, no small data): nothing sets gp, and µBL's two entry
 # points run before anything could.
 ARCH := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
 ARCH_CFLAGS := -fno-asynchronous-unwind-tables -fno-unwind-tables
 LIBGCC :=
 HAL_SRCS := src/hal/sg2002/start.S src/hal/sg2002/system.c src/hal/sg2002/park.c \
-	src/hal/sg2002/clock.c src/hal/sg2002/flash.c
+	src/hal/sg2002/clock.c src/hal/sg2002/flash.c $(DDR_PATH)/init.c
+ifneq ($(DDR_BUILD_ID),0)
+HAL_SRCS += $(DDR_PATH)/vectors.c $(DDR_PATH)/train.c $(DDR_PATH)/finish.c
+endif
 OUTPUTS := $(BUILD)/fip.bin
 else
 HAL := stm32
@@ -59,7 +86,7 @@ endif
 
 INCLUDES := -I$(BOARD_DIR) -Isrc -Isrc/hal/$(HAL) -Isrc/dronecan/$(FRAME) -Iapp
 LTO ?= -flto
-CFLAGS := $(ARCH) $(ARCH_CFLAGS) -Os -g $(LTO) -std=c11 -ffreestanding -fno-common \
+CFLAGS := $(ARCH) $(ARCH_CFLAGS) $(DDR_FLAGS) -Os -g $(LTO) -std=c11 -ffreestanding -fno-common \
 	-ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns -fstack-usage \
 	-Wall -Wextra -Wshadow -Wundef -Werror -MMD -MP $(INCLUDES) $(EXTRA_CFLAGS) $(if $(CALLGRAPH),-fcallgraph-info=su)
 LDFLAGS := $(ARCH) -Os $(LTO) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
@@ -74,11 +101,11 @@ OBJS := $(patsubst %.S,$(BUILD)/%.o,$(patsubst %.c,$(BUILD)/%.o,$(SRCS)))
 all: $(BUILD)/mubl.bin $(BUILD)/mubl.hex $(OUTPUTS)
 	@$(SIZE) $(BUILD)/mubl.elf
 
-# The board directory $(BUILD) was built for. The .d files name the previous board's board.h, so
-# when BOARD_DIR changes for the same BUILD this file changes and everything is rebuilt.
+# Changing the board directory or DDR selection in an existing build must rebuild all objects.
+BOARD_KEY := $(abspath $(BOARD_DIR))$(if $(DDR_FLAGS), $(DDR_FLAGS))
 $(BUILD)/board-dir: FORCE
 	@mkdir -p $(@D)
-	@echo '$(abspath $(BOARD_DIR))' | cmp -s - $@ || echo '$(abspath $(BOARD_DIR))' > $@
+	@echo '$(BOARD_KEY)' | cmp -s - $@ || echo '$(BOARD_KEY)' > $@
 
 $(OBJS): $(BUILD)/board-dir
 
@@ -122,6 +149,13 @@ all-boards:
 # Host simulation tests (Python 3, a C compiler; tests/README.md lists what each needs).
 test:
 	cd tests && $(PYTHON) -m unittest discover -v
+
+# Pass the path to an extracted DDR-handoff. A normal cross-build needs no host fixtures.
+.PHONY: test-ddr
+DDR_HANDOFF ?= ../DDR-handoff
+test-ddr:
+	$(PYTHON) tools/sg2002_ddr_vectors.py "$(DDR_HANDOFF)/vectors" --check
+	$(PYTHON) tests/sg2002-ddr/run.py "$(DDR_HANDOFF)"
 
 sizes:
 	$(PYTHON) tools/sizes.py
