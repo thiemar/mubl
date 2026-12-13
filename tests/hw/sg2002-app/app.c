@@ -4,8 +4,12 @@
  * It runs where µBL starts it: on the small C906, from SRAM, interrupts off, data cache off.  It
  * brings up USB with µBL's own driver as a CDC-ACM device with the product string "mubl test app"
  * and answers keys on that port:
- *   i  report: version, board, what the bootloader handed over, uptime, both cores' clocks
+ *   i  report: version, board, what the bootloader handed over, uptime, both cores' clocks, and
+ *      what the DDR training left in the park block
  *   d  check DDR data and address bits at sparse offsets (temporarily overwrites these words)
+ *   D  test all of the DDR from the big core: every 64-bit word holds a value of its own address,
+ *      then its complement (overwrites the whole DDR; takes seconds)
+ *   V  check, reading only, that the DDR still holds what D left there (after `r`, say)
  *   j  run a job on the big core (µBL's park block): its hart, ISA, clock
  *   x  run a job that traps on the big core, then a good one: the big core must survive the trap
  *   r  detach and restart µBL (the small core alone resets; µBL boots this application again)
@@ -72,6 +76,40 @@ static uint64_t big_trap(uint64_t arg)
     return 0;
 }
 
+/* A value for each 64-bit word of the DDR, distinct for every address, and its complement. */
+static inline uint64_t ddr_pattern(uint64_t i, uint64_t flip)
+{
+    return (i * 0x9E3779B97F4A7C15ULL) ^ flip;
+}
+
+/* Writes every word of the first `bytes` of the DDR, then reads it all back, once with the
+ * pattern and once with its complement.  Returns 0, or the address of the first word that read
+ * back wrong (the big core's data cache is off: every access reaches the DDR). */
+static uint64_t big_ddr_test(uint64_t bytes)
+{
+    volatile uint64_t* const ram = (volatile uint64_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    const uint64_t words = bytes / 8U;
+    for (uint64_t flip = 0; flip != 2U; flip++) {
+        const uint64_t mask = flip ? ~0ULL : 0ULL;
+        for (uint64_t i = 0; i < words; i++) ram[i] = ddr_pattern(i, mask);
+        __asm__ volatile("fence rw, rw" ::: "memory");
+        for (uint64_t i = 0; i < words; i++) {
+            if (ram[i] != ddr_pattern(i, mask)) return MUBL_SG2002_DDR_BASE + 8U * i;
+        }
+    }
+    return 0;
+}
+
+/* Reads back what big_ddr_test leaves (its second pass), writing nothing. */
+static uint64_t big_ddr_verify(uint64_t bytes)
+{
+    volatile uint64_t* const ram = (volatile uint64_t*)(uintptr_t)MUBL_SG2002_DDR_BASE;
+    for (uint64_t i = 0; i < bytes / 8U; i++) {
+        if (ram[i] != ddr_pattern(i, ~0ULL)) return MUBL_SG2002_DDR_BASE + 8U * i;
+    }
+    return 0;
+}
+
 /* ---- output ---- */
 static char line[512];
 static uint16_t len;
@@ -120,16 +158,21 @@ static void flush_line(void)
     len = 0;
 }
 
-/* Run a job on the big core and wait up to a second for it, keeping USB serviced. */
-static int big_run(uint64_t (*job)(uint64_t), uint64_t arg, uint64_t* result)
+/* Run a job on the big core and wait up to `ms` for it, keeping USB serviced. */
+static int big_run_for(uint64_t (*job)(uint64_t), uint64_t arg, uint64_t* result, uint32_t ms)
 {
     if (!mubl_sg2002_big_run(job, arg)) return -1;
     const uint32_t start = hal_millis();
     int s;
-    while ((s = mubl_sg2002_big_poll(result)) == MUBL_SG2002_BIG_RUNNING && hal_millis() - start < 1000U) {
+    while ((s = mubl_sg2002_big_poll(result)) == MUBL_SG2002_BIG_RUNNING && hal_millis() - start < ms) {
         (void)hal_usb_poll();
     }
     return s;
+}
+
+static int big_run(uint64_t (*job)(uint64_t), uint64_t arg, uint64_t* result)
+{
+    return big_run_for(job, arg, result, 1000U);
 }
 
 static void add_job(const char* what, uint64_t (*job)(uint64_t), uint64_t arg, int hex_digits)
@@ -189,11 +232,16 @@ static void report(void)
     add(", small-core faults ");
     add_dec(p->little_faults);
     if (p->ddr_magic == MUBL_SG2002_DDR_MAGIC) {
+        static const char* const names[] = {"off",        "ready",      "type error", "size error",
+                                            "training",   "test error", "trapped"};
+        const uint32_t s = mubl_sg2002_ddr_status();
         add("\r\nDDR status ");
-        add_dec(p->ddr_status);
-        add(", usable MiB ");
+        add_dec(s);
+        add(s < sizeof names / sizeof names[0] ? " (" : " (?");
+        if (s < sizeof names / sizeof names[0]) add(names[s]);
+        add("), usable MiB ");
         add_dec(mubl_sg2002_ddr_size() >> 20);
-        add(", e ");
+        add(", size word ");
         add_dec(p->ddr_size_word);
         add(", build ");
         add_dec(p->ddr_build);
@@ -201,7 +249,9 @@ static void report(void)
         add_dec(p->ddr_rate);
         add(", vendor ");
         add_dec(p->ddr_vendor);
-        add("\r\nconf ");
+        add(", trained in ");
+        add_dec(p->ddr_ticks / (TIME_HZ / 1000U));
+        add(" ms\r\nconf ");
         add_hex(p->ddr_conf, 8);
         add(", eFuse ");
         add_hex(p->ddr_efuse, 8);
@@ -251,6 +301,39 @@ static void ddr_check(void)
         add(" words, first mismatch at ");
         add_hex(MUBL_SG2002_DDR_BASE + 4U * index[bad], 8);
         add("\r\n");
+    }
+    flush_line();
+}
+
+/* D (write = true) or V. */
+static void ddr_full_test(bool write)
+{
+    const uint64_t bytes = mubl_sg2002_ddr_size();
+    if (!bytes) {
+        add("DDR unavailable\r\n");
+        flush_line();
+        return;
+    }
+    add(write ? "testing " : "reading ");
+    add_dec(bytes >> 20);
+    add(" MiB from the big core\r\n");
+    flush_line();
+    uint64_t r = 0;
+    const uint32_t start = hal_millis();
+    const int s = big_run_for(write ? big_ddr_test : big_ddr_verify, bytes, &r, 120000U);
+    const uint32_t ms = hal_millis() - start;
+    if (s == MUBL_SG2002_BIG_DONE && r == 0) {
+        add(write ? "DDR full test passed in " : "DDR holds D's pattern, read in ");
+        add_dec(ms);
+        add(" ms (");
+        add_dec((write ? 4U : 1U) * (bytes >> 20) * 1000U / (ms ? ms : 1U));
+        add(" MiB/s uncached)\r\n");
+    } else if (s == MUBL_SG2002_BIG_DONE) {
+        add(write ? "DDR full test: first mismatch at " : "DDR differs from D's pattern first at ");
+        add_hex(r, 8);
+        add("\r\n");
+    } else {
+        add(s < 0 ? "big core not ready\r\n" : s == MUBL_SG2002_BIG_FAULT ? "big core trapped\r\n" : "no answer in 120 s\r\n");
     }
     flush_line();
 }
@@ -319,6 +402,8 @@ int main(void)
         const int c = hal_usb_getc();
         if (c == 'i') report();
         if (c == 'd') ddr_check();
+        if (c == 'D') ddr_full_test(true);
+        if (c == 'V') ddr_full_test(false);
         if (c == 'j') big_report();
         if (c == 'x') big_trap_test();
         if (c == 'r') restart(false);

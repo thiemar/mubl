@@ -71,11 +71,14 @@ def compare(binary, name, events, outcome, capture, boot=None):
 
 def check_boot(binary, profile, trace, stream, capture):
     # The production wrapper rejects incompatible parts right after identification.
-    # Unsupported geometries complete the stream but return a distinct error.
+    # Unsupported geometries complete the stream but return a distinct error.  Where the
+    # reference halts after a failed final test, the wrapper returns after the same stream.
     size = int(trace['size_word'], 16)
     status = 0
     if profile['type_check'] != 'consistent':
         status, size, stream = 1, 0, stream[:3]
+    elif trace['outcome'] == 'halt':
+        status = 3
     else:
         master, = (int(e.split(',')[2], 16) for e in stream if e.startswith('R,0x08004000,'))
         if master & 0xC0003000 != 0x80001000 or not 6 <= size <= 10:
@@ -83,7 +86,7 @@ def check_boot(binary, profile, trace, stream, capture):
     vendor = 0 if profile['vendor'] == 'unlisted' else int(profile['vendor'])
     boot = (status, int(trace['conf'], 16), int(trace['efuse'], 16), int(trace['chip_id'], 16),
             vendor, int(profile['pll_rate']), size)
-    compare(binary, 'boot-' + trace['trace'], stream, trace['outcome'], capture, boot)
+    compare(binary, 'boot-' + trace['trace'], stream, 'return', capture, boot)
     return status
 
 
@@ -125,7 +128,7 @@ def run(args):
                 return binaries[family, build]
 
             total = halts = 0
-            guarded = [0, 0, 0]
+            guarded = [0, 0, 0, 0]
             for name in selection:
                 trace = traces[name]
                 stream = events(name)
@@ -138,9 +141,7 @@ def run(args):
                 profile = profiles[trace['case']]
                 binary = host(FAMILIES[profile['family']], BUILDS[profile['build']])
                 compare(binary, name, stream, trace['outcome'], capture)
-                status = check_boot(binary, profile, trace, stream, capture)
-                if trace['outcome'] == 'return':
-                    guarded[status] += 1
+                guarded[check_boot(binary, profile, trace, stream, capture)] += 1
                 total += len(stream)
 
             for family in (180, 181):
@@ -154,7 +155,8 @@ def run(args):
             print(f'-O{opt} passed {len(selection)} traces, {total} events, '
                   f'{len(selection) - halts} returns and {halts} halts. '
                   f'Boot entry passed {guarded[0]} successes, {guarded[1]} unsupported, '
-                  f'{guarded[2]} geometry errors and {halts} halts. Both stubs and stuck PLL passed.')
+                  f'{guarded[2]} geometry errors and {guarded[3]} failed final tests. '
+                  'Both stubs and stuck PLL passed.')
 
 
 if __name__ == '__main__':

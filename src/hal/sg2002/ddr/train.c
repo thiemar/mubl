@@ -271,11 +271,9 @@ void ddr_train(bool ddr3)
     controller_patch(true);
 }
 
-void ddr_final_tests(void)
+/* After sizing, either failure is fatal: the SRAM test is skipped after a PRBS failure, BIST
+ * has already been disabled and the caller starts no monitors. */
+bool ddr_final_tests(void)
 {
-    /* After sizing, either failure is fatal.  BIST has already been disabled. */
-    if (!test_memory(PRBS) || !test_memory(SRAM_TEST)) {
-        for (;;) {
-        }
-    }
+    return test_memory(PRBS) && test_memory(SRAM_TEST);
 }

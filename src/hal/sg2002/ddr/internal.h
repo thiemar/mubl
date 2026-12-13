@@ -74,7 +74,7 @@ static inline uint32_t ddr_poll(uint32_t address, uint32_t mask, uint32_t expect
 void ddr_vectors(unsigned vendor, unsigned package);
 void ddr_train(bool ddr3);
 void ddr_gate_clocks(void);
-void ddr_final_tests(void);
-bool ddr_finish(sg2002_ddr_info_t* info, unsigned generation);
+bool ddr_final_tests(void);
+int ddr_finish(sg2002_ddr_info_t* info, unsigned generation);
 
 #endif

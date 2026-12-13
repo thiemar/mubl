@@ -92,14 +92,16 @@ static void monitors(void)
     for (unsigned i = 0; i < 12; i++) ddr_write(base + 0x80U * i, 0x00030001U);
 }
 
-bool ddr_finish(sg2002_ddr_info_t* info, unsigned generation)
+/* SG2002_DDR_OK, SG2002_DDR_GEOMETRY (completed, but no usable timing row) or
+ * SG2002_DDR_TEST_FAILED (stopped after the failed final test, monitors not started). */
+int ddr_finish(sg2002_ddr_info_t* info, unsigned generation)
 {
     info->size_word = generation == 3 ? probe_ddr3() : generation == 2 ? 6 : 0;
     ddr_write(DDR_PHY + 0x208, info->size_word);
     ddr_write(DDR_BIST, 0x00040000U);
     const bool valid = timings(info, generation);
     ddr_gate_clocks();
-    ddr_final_tests();
+    if (!ddr_final_tests()) return SG2002_DDR_TEST_FAILED;
     monitors();
-    return valid;
+    return valid ? SG2002_DDR_OK : SG2002_DDR_GEOMETRY;
 }

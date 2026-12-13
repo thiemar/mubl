@@ -6,6 +6,10 @@ Select the compiled profile. All tests assume the Nano board's 256 MiB size guar
 Needs unicorn >= 2.1 and pyelftools. No board attached. This checks RV64 instruction
 execution, MMIO width/order and the park block. The memory controller, caches,
 reference clock, reset circuitry and memory devices are not physically modeled.
+
+The big core sets the clocks, releases the small core and only then trains the DDR, so the
+emulation follows the phases boot, clocks, ddr and parked; it stops when the park block's
+magic is written (the big core is about to wait for jobs).
 """
 import argparse
 import csv
@@ -20,7 +24,8 @@ from unicorn.riscv_const import UC_RISCV_REG_X0, UC_RISCV_REG_PC
 BASE, PARK, RESET = 0x0C000000, 0x0C03F000, 0x03003024
 SEC, BYPASS = 0x020B0000, 0x03002030
 TIMER = 0x03000088
-DDR_MAGIC = 0x31524444
+DDR_MAGIC, PARK_MAGIC = 0x31524444, 0x4B524150
+READY, TYPE_ERROR, SIZE_ERROR, TEST_ERROR = 1, 2, 3, 5
 PROFILES = {f"{family}-{name}": build
             for family in ("180", "181")
             for name, build in [("none", 0), ("auto", 1), ("1333", 1333), ("1600", 1600),
@@ -47,11 +52,11 @@ def image(build):
     return blob, little
 
 
-def boot(blob, little, words, halt):
-    """Run the checked board path with ordered read stimuli. Return the DDR status record."""
+def boot(blob, little, words):
+    """Run the checked board path with ordered read stimuli. Return the DDR record (10 words)."""
     reads = iter((addr, data) for op, addr, data in words if op == "R")
     observed, resets = [], []
-    clock_setup = False
+    phase = "boot"
     cpu = Uc(UC_ARCH_RISCV, UC_MODE_RISCV64)
     # Only map the 32 KiB BL2 and 4 KiB park block. Any use of app SRAM, .data/.bss or
     # an actual DRAM address during cold boot fails on an unmapped access.
@@ -64,7 +69,7 @@ def boot(blob, little, words, halt):
     cpu.mem_write(RESET, struct.pack("<I", 0x7f))
     cpu.mem_write(0x03002804, struct.pack("<I", 0x001F0000))
     cpu.mem_write(0x03002904, struct.pack("<I", 0x00070000))
-    ticks = 0xFFFFFC00  # low half wraps during the lengthy reset hold
+    ticks = 0
     started = requested = None
 
     def emulate(uc, pc, size, op):
@@ -72,7 +77,9 @@ def boot(blob, little, words, halt):
         if op & 0xFFFFF07F == 0xC0102073:
             ticks += 200
             uc.reg_write(UC_RISCV_REG_X0 + ((op >> 7) & 31), ticks)
-            if not clock_setup:
+            # Only the DDR's own delays sample the counter between its first and last access
+            # (the training time is sampled just outside them).
+            if phase == "ddr" and observed and len(observed) < len(words):
                 if started is None:
                     started = ticks
                 else:
@@ -90,61 +97,62 @@ def boot(blob, little, words, halt):
             cpu.hook_add(UC_HOOK_CODE, emulate, op, pc, pc)
 
     def mmio(uc, access, addr, size, value, _):
-        nonlocal clock_setup, requested
+        nonlocal phase, ticks, requested
         assert size == 4 and addr % 4 == 0, (addr, size)
         read = access == UC_MEM_READ
         if addr == TIMER:
-            assert not read and started is not None and requested is None
+            assert phase == "ddr" and not read and started is not None and requested is None
             requested = value
         else:
             assert started is None, "DDR delay missing a counter sample or returning too soon"
-        if addr == RESET:
-            if not read:
-                resets.append(value)
-                if len(resets) == 2:
-                    uc.emu_stop()
-            return
-        assert resets == [0x3F]
-        if addr == BYPASS:
-            clock_setup = True
-        if clock_setup:
+        if phase == "boot":
+            assert addr == BYPASS and not read, ("the clocks come first", hex(addr))
+            phase = "clocks"
+        if phase == "clocks":
+            if addr == RESET:
+                if not read:
+                    resets.append(value)
+                    if len(resets) == 2:
+                        phase = "ddr"     # the small core runs from here on
+                return
             # System clocks and little-core entry programming are outside the DDR range.
             assert SEC <= addr < SEC + 0x100 or (0x03002000 <= addr < 0x03003000
                 and not 0x03002950 <= addr <= 0x0300295C), hex(addr)
             return
+        assert phase == "ddr" and addr != RESET and addr != BYPASS, hex(addr)
+        if not observed:
+            # Put the low half of the counter just short of a wrap, which then falls in the
+            # DDR's own delays (forward only, as the time CSR runs).
+            ticks = ((ticks + 0x400) | 0xFFFFFFFF) - 0x3FF
         if read:
             expected_addr, value = next(reads)
             assert addr == expected_addr, (len(observed), hex(addr), hex(expected_addr))
             uc.mem_write(addr, struct.pack("<I", value))
         observed.append(("R" if read else "W", addr, value & 0xFFFFFFFF))
 
+    def parked(uc, access, addr, size, value, _):
+        if addr == PARK and size == 4 and value == PARK_MAGIC:
+            uc.emu_stop()
+
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, mmio, None, SEC, BASE-1)
+    cpu.hook_add(UC_HOOK_MEM_WRITE, parked, None, PARK, PARK + 3)
     try:
-        cpu.emu_start(BASE, BASE + 0x8000, count=100000)
+        cpu.emu_start(BASE, BASE + 0x8000, count=400000)
     except Exception:
         print("Error at", hex(cpu.reg_read(UC_RISCV_REG_PC)), "after", len(observed), "DDR events")
         raise
     assert next(reads, None) is None
     assert observed == words, next(((idx, a, b) for idx, (a, b) in enumerate(zip(observed, words), 1) if a != b),
                                   (len(observed), len(words)))
-    if halt:
-        # Execution exhausted the instruction budget in the terminal BIST loop.
-        # Confirm the cleanup store, no monitor activity, no publication or reset release,
-        # and a stationary PC when stepping the next instruction.
-        assert observed[-1] == ("W", 0x08010000, 0x00050000)
+    if words and words[-1] == ("W", 0x08010000, 0x00050000):
+        # A failed final test: BIST off, and no monitor was started.
         assert not any(0x08008000 <= addr < 0x08008600 for _, addr, _ in observed)
-        assert resets == [0x3F] and not clock_setup
-        assert bytes(cpu.mem_read(PARK, 124)) == bytes(124)
-        pc = cpu.reg_read(UC_RISCV_REG_PC)
-        assert BASE <= pc < BASE + len(blob)
-        cpu.emu_start(pc, BASE + 0x8000, count=1)
-        assert cpu.reg_read(UC_RISCV_REG_PC) == pc and observed == words
-        return None
-    assert resets == [0x3F, 0x7F] and clock_setup
+    assert resets == [0x3F, 0x7F] and phase == "ddr", (resets, phase)
     assert struct.unpack("<Q", cpu.mem_read(SEC + 0x20, 8))[0] == little
     assert struct.unpack("<I", cpu.mem_read(SEC + 4, 4))[0] & 0x2000
-    assert bytes(cpu.mem_read(PARK, 8)) == b"PARKIDLE"
-    return struct.unpack("<9I", cpu.mem_read(PARK + 88, 36))
+    # Stopped as the magic was written: the state is already IDLE, the magic is not yet stored.
+    assert bytes(cpu.mem_read(PARK + 4, 4)) == b"IDLE"
+    return struct.unpack("<10I", cpu.mem_read(PARK + 88, 40))
 
 
 def check(blob, little, build_id, trace, row, vec):
@@ -152,18 +160,20 @@ def check(blob, little, build_id, trace, row, vec):
     rejected = vec["type_check"] != "consistent"
     if rejected:
         words = words[:3]  # checked entry stops immediately after publishing the chip ID
-    halt = row["outcome"] == "halt"
-    actual = boot(blob, little, words, halt)
-    if halt:
-        result = "halt after BIST"
+    actual = boot(blob, little, words)
+    size = 0 if rejected else int(row["size_word"], 0)
+    if rejected:
+        status = TYPE_ERROR
+    elif row["outcome"] == "halt":
+        status = TEST_ERROR  # where the reference halts, µBL reports and parks
     else:
-        size = 0 if rejected else int(row["size_word"], 0)
-        status = 2 if rejected else 1 if size == 8 else 3
-        vendor = int(vec["vendor"]) if vec["vendor"] != "unlisted" else 0
-        expected = (DDR_MAGIC, status, int(row["conf"], 0), int(row["efuse"], 0),
-                    int(row["chip_id"], 0), vendor, build_id, int(vec["pll_rate"]), size)
-        assert actual == expected, (actual, expected)
-        result = ("off", "ready", "type error", "size error")[status]
+        status = READY if size == 8 else SIZE_ERROR
+    vendor = int(vec["vendor"]) if vec["vendor"] != "unlisted" else 0
+    expected = (DDR_MAGIC, status, int(row["conf"], 0), int(row["efuse"], 0),
+                int(row["chip_id"], 0), vendor, build_id, int(vec["pll_rate"]), size)
+    assert actual[:9] == expected and actual[9] != 0, (actual, expected)
+    result = {READY: "ready", TYPE_ERROR: "type error", SIZE_ERROR: "size error",
+              TEST_ERROR: "test error"}[status]
     print(f'{row["trace"]:22} {len(words):4} ordered 32-bit DDR accesses, {result}')
     return len(words)
 
@@ -179,7 +189,7 @@ def main():
     blob, little = image(args.build)
     build_id = PROFILES[args.profile]
     if build_id == 0:
-        assert boot(blob, little, [], False) == (DDR_MAGIC,) + (0,) * 8
+        assert boot(blob, little, []) == (DDR_MAGIC,) + (0,) * 9
         print(f"{args.profile} stub, no DDR accesses, small core released with DDR off")
         return
     vectors = {v["case"]: v for v in read_rows(args.handoff / "vectors/index.csv")}

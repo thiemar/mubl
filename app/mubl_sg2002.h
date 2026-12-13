@@ -16,7 +16,6 @@
  * bootloader board's value (boards/<board>/board.h) before including this header, and keep the
  * park block, and µBL itself (the loop's code), out of the application's memory.
  *
- *   mubl_sg2002_ddr_size()         available DDR bytes, zero if unavailable
  *   mubl_sg2002_big_ready()        the big core is parked and free for a job
  *   mubl_sg2002_big_run(job, arg)  start job(arg) on the big core; false if it is not free
  *   mubl_sg2002_big_poll(&result)  MUBL_SG2002_BIG_RUNNING, _DONE (result set) or _FAULT
@@ -27,6 +26,18 @@
  *
  * A C906 store can stay in its core's store buffer indefinitely unless a fence follows it, so these
  * calls fence after each store the big core must see; so does the big core's loop.
+ *
+ * DDR.  After a cold start the big core trains the DDR (src/hal/sg2002/ddr) while µBL starts on the
+ * small core, so µBL, and an application it boots soon after, may run before training ends; until
+ * then the big core takes no jobs.  Training overwrites the whole DDR.  Only a cold start trains:
+ * a reset of the small core alone (µBL's or the application's) leaves the DDR and its record be.
+ *
+ *   mubl_sg2002_ddr_status()       MUBL_SG2002_DDR_TRAINING until training ends, then _READY or
+ *                                  why not
+ *   mubl_sg2002_ddr_size()         usable bytes at MUBL_SG2002_DDR_BASE: zero unless _READY
+ *
+ * The DDR is uncached as µBL leaves it (data caches off).  An application that caches it, or lets
+ * a DMA master use it, keeps the two cores and the DMA coherent itself.
  */
 #ifndef MUBL_SG2002_APP_H
 #define MUBL_SG2002_APP_H
@@ -46,10 +57,15 @@
 #define MUBL_SG2002_BIG_FAULT_ 0x544C4146U   /* "FALT": it trapped */
 
 #define MUBL_SG2002_DDR_BASE 0x80000000U
-#define MUBL_SG2002_DDR_MAGIC 0x31524444U    /* "DDR1" status extension */
+#define MUBL_SG2002_DDR_MAGIC 0x31524444U    /* "DDR1": the block's DDR record is set */
 enum {
-    MUBL_SG2002_DDR_OFF = 0, MUBL_SG2002_DDR_READY = 1,
-    MUBL_SG2002_DDR_TYPE_ERROR = 2, MUBL_SG2002_DDR_SIZE_ERROR = 3
+    MUBL_SG2002_DDR_OFF = 0,          /* µBL was built without DDR (DDR_CFG=none) */
+    MUBL_SG2002_DDR_READY = 1,        /* trained, both final tests passed, the board's size */
+    MUBL_SG2002_DDR_TYPE_ERROR = 2,   /* the eFuse and straps name a memory this build cannot drive */
+    MUBL_SG2002_DDR_SIZE_ERROR = 3,   /* trained, but no usable geometry, or not the board's size */
+    MUBL_SG2002_DDR_TRAINING = 4,     /* the big core is still training */
+    MUBL_SG2002_DDR_TEST_ERROR = 5,   /* a final memory test failed */
+    MUBL_SG2002_DDR_TRAPPED = 6       /* the big core trapped while training (mcause, mepc, mtval) */
 };
 
 typedef struct {
@@ -62,10 +78,16 @@ typedef struct {
     uint32_t jobs;             /* jobs finished or ended by a trap */
     uint32_t little_faults;    /* traps on the small core, each of which restarted µBL */
     uint64_t little_mcause, little_mepc, little_mtval;   /* the last of them */
-    /* Appended extension.  All job and fault offsets above retain their original ABI. */
-    uint32_t ddr_magic, ddr_status;
-    uint32_t ddr_conf, ddr_efuse, ddr_chip_id, ddr_vendor;
-    uint32_t ddr_build, ddr_rate, ddr_size_word;
+    /* The DDR record, after the fields above (whose offsets are unchanged). */
+    uint32_t ddr_magic;        /* MUBL_SG2002_DDR_MAGIC */
+    uint32_t ddr_status;       /* MUBL_SG2002_DDR_...: the fields below are final once it is not
+                                  _TRAINING */
+    uint32_t ddr_conf, ddr_efuse;           /* the strap and eFuse words that name the memory */
+    uint32_t ddr_chip_id, ddr_vendor;       /* decoded from them */
+    uint32_t ddr_build;        /* the profile µBL was built for: 1866 for DDR3-1866, 1 for auto */
+    uint32_t ddr_rate;         /* the PLL rate trained, MT/s */
+    uint32_t ddr_size_word;    /* the size probed, log2 MiB (8: 256 MiB) */
+    uint32_t ddr_ticks;        /* how long training took, in ticks of the 25 MHz time CSR */
 } mubl_sg2002_park_t;
 
 enum { MUBL_SG2002_BIG_RUNNING = 0, MUBL_SG2002_BIG_DONE = 1, MUBL_SG2002_BIG_FAULT = 2 };
@@ -75,14 +97,22 @@ static inline volatile mubl_sg2002_park_t* mubl_sg2002_park(void)
     return (volatile mubl_sg2002_park_t*)(uintptr_t)(MUBL_SG2002_PARK_ADDR);
 }
 
-/* Immutable after the big core releases the small one.  Never shift an unchecked size. */
-static inline uint64_t mubl_sg2002_ddr_size(void)
+static inline uint32_t mubl_sg2002_ddr_status(void)
 {
     volatile mubl_sg2002_park_t* p = mubl_sg2002_park();
-    if (p->magic != MUBL_SG2002_PARK_MAGIC || p->ddr_magic != MUBL_SG2002_DDR_MAGIC ||
-        p->ddr_status != MUBL_SG2002_DDR_READY) return 0;
-    const uint32_t e = p->ddr_size_word;
-    return e >= 6U && e <= 10U ? 1ULL << (20U + e) : 0;
+    if (p->ddr_magic != MUBL_SG2002_DDR_MAGIC) return MUBL_SG2002_DDR_OFF;
+    const uint32_t s = p->ddr_status;
+#ifdef __riscv
+    __asm__ volatile("fence r, r" ::: "memory");   /* the record is read after its status */
+#endif
+    return s;
+}
+
+static inline uint64_t mubl_sg2002_ddr_size(void)
+{
+    if (mubl_sg2002_ddr_status() != MUBL_SG2002_DDR_READY) return 0;
+    const uint32_t e = mubl_sg2002_park()->ddr_size_word;
+    return e >= 6U && e <= 10U ? 1ULL << (20U + e) : 0;     /* never shift an unchecked size */
 }
 
 static inline bool mubl_sg2002_big_ready(void)

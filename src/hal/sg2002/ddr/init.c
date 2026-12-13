@@ -202,9 +202,12 @@ static int initialize(sg2002_ddr_info_t* info, bool checked)
     ddr_vectors(dev.vendor, dev.package);
     start_dfi(info->rate);
     ddr_train(generation == 3);
-    const bool sized = ddr_finish(info, generation);
-    if (checked && !sized) return SG2002_DDR_GEOMETRY;
-    return SG2002_DDR_OK;
+    const int finished = ddr_finish(info, generation);
+    if (finished == SG2002_DDR_TEST_FAILED && !checked) {
+        for (;;) {                    /* the reference stops here for good */
+        }
+    }
+    return checked ? finished : SG2002_DDR_OK;
 }
 #else
 static int initialize(sg2002_ddr_info_t* info, bool checked)

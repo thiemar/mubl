@@ -3,9 +3,9 @@
  *
  * The boot ROM loads µBL (BL2 of fip.bin) at MUBL_FLASH_BASE and jumps to its first word on the
  * big C906, in machine mode with its caches on.  Reset_Handler runs sg2002_big_main (park.c) on the
- * stack of the park block: DDR is trained, the clocks set, the small C906 is started at mubl_little_entry and
- * the big core waits there for jobs.  It runs no C code that uses .data or .bss: the small core
- * owns those and sets them up.
+ * stack of the park block: the clocks are set, the small C906 is started at mubl_little_entry, the
+ * big core trains the DDR and then waits there for jobs.  It runs no C code that uses .data or
+ * .bss: the small core owns those and sets them up.
  *
  * mubl_little_entry is µBL's reset vector proper: every reset of the small core (hal_reset)
  * starts here.  Caches: instruction cache on, data cache off, so memory the two cores share needs
