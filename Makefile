@@ -30,6 +30,10 @@ LTO ?= -flto
 CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft -Os -g $(LTO) -std=c11 -ffreestanding -fno-common \
 	-ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns -fstack-usage \
 	-Wall -Wextra -Wshadow -Wundef -Werror -MMD -MP $(INCLUDES) $(EXTRA_CFLAGS) $(if $(CALLGRAPH),-fcallgraph-info=su)
+ifneq ($(FAMILY),f0)
+# 70 to 270 B smaller on Cortex-M4 and M7, 40 B on M23, but larger on M0 (Arm GNU 14.3)
+CFLAGS += -fno-section-anchors -fno-schedule-insns2
+endif
 LDFLAGS := -mcpu=$(CPU) -mthumb -Os $(LTO) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 	-Wl,-Map=$(BUILD)/mubl.map -T $(BUILD)/mubl.ld
 
