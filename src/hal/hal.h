@@ -48,6 +48,7 @@ bool hal_can_start(uint32_t bitrate, bool listen_only);
 void hal_can_filter(uint8_t node_id);
 bool hal_can_receive(dc_frame_t* frame);
 bool hal_can_send(const dc_frame_t* frame);   /* waits up to MUBL_CAN_TX_TIMEOUT_MS for room */
+bool hal_can_sent(void);                      /* every frame has left: none waits for the bus or an ACK */
 /* True once since the last call if the controller saw a protocol error (wrong bitrate). */
 bool hal_can_error(void);
 void hal_can_stop(void);

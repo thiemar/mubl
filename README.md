@@ -125,6 +125,8 @@ library), generated into `src/dronecan/{classic,fd}` by `tools/gen_dronecan.sh`.
 - **CAN FD** on G4 and H7 (`MUBL_CAN_FD`, optional bit-rate switching with `MUBL_CAN_FD_DATA_BITRATE`, with
   transmitter delay compensation).  FDCAN recovers from bus-off itself; bxCAN uses automatic bus-off
   recovery.
+- With nobody on the bus to acknowledge, one frame waits in the controller; NodeStatus and allocation
+  requests then pause, so the other links are not held up.
 - One interface; hardware filters pass only service frames addressed to the node once it has an ID.
 
 Interoperability: tested against sfwa-dronecan's pydronecan-compatible `CentralizedServer`,

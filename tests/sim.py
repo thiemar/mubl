@@ -130,7 +130,7 @@ class Sim:
         if hasattr(lib, 'sim_can_bus_bitrate'):
             sig.update({
                 'sim_can_bus_bitrate': ([ctypes.c_uint32], None), 'sim_can_bitrate': ([], ctypes.c_uint32),
-                'sim_can_listen_only': ([], ctypes.c_int),
+                'sim_can_listen_only': ([], ctypes.c_int), 'sim_can_alone': ([ctypes.c_int], None),
                 'sim_rx': ([ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint64],
                            ctypes.c_int),
                 'sim_tx': ([ctypes.POINTER(ctypes.c_uint32), u8p, u8p], ctypes.c_int),

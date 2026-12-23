@@ -192,6 +192,11 @@ bool hal_can_send(const dc_frame_t* f)
     return true;
 }
 
+bool hal_can_sent(void)
+{
+    return (R(FDCAN_TXFQS) & 0x3FU) == ELEMS;        /* TFFL: free elements */
+}
+
 bool hal_can_error(void)
 {
     const uint32_t lec = R(FDCAN_PSR) & 7U;          /* reading PSR sets LEC back to 7 */

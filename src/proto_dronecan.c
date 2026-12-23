@@ -388,6 +388,9 @@ static void listen_at(uint8_t index, uint32_t now)
     (void)hal_can_error();
 }
 
+/* The periodic messages wait until the frames before them have left.  On a bus where nobody
+ * acknowledges they never do, and one more frame a second would fill the transmit mailboxes and then
+ * block every link for MUBL_CAN_TX_TIMEOUT_MS at a time. */
 void dronecan_poll(uint32_t now)
 {
     dc_frame_t f;
@@ -429,7 +432,7 @@ void dronecan_poll(uint32_t now)
             d.followup = 0;
             send_allocation();                            /* Rule D, second stage */
         }
-        if ((int32_t)(now - d.alloc_at) >= 0) {           /* Rule B */
+        if ((int32_t)(now - d.alloc_at) >= 0 && hal_can_sent()) {   /* Rule B */
             d.alloc_at = now + random_between(UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MIN_REQUEST_PERIOD_MS,
                                               UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_REQUEST_PERIOD_MS);
             d.matched = 0;
@@ -437,7 +440,7 @@ void dronecan_poll(uint32_t now)
         }
         return;
     }
-    if ((int32_t)(now - d.status_at) >= 0) {
+    if ((int32_t)(now - d.status_at) >= 0 && hal_can_sent()) {
         d.status_at = now + 1000U;
         send_status(now);
     }

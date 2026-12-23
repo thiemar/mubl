@@ -362,6 +362,38 @@ class DroneCANWaitAlloc(DroneCAN):
         self.assertEqual(self.sim.read_handoff()['node_id'], nid)
 
 
+class DroneCANAlone(DroneCAN):
+    """A fixed bitrate, so the node transmits from the start, also when nobody acknowledges."""
+    defines = {'MUBL_CAN_BITRATE': 1000000}
+    test_autobaud = test_silent_bus_cycles = None      # the bitrate is known
+
+    def longest_step(self, ms):
+        longest = 0
+        for _ in range(ms):
+            t = self.sim.now()
+            self.sim.run(1)
+            longest = max(longest, self.sim.now() - t)
+        return longest
+
+    def test_no_stall_without_acknowledgement(self):
+        for node_id in (0, 42):                 # allocation requests, then NodeStatus
+            self.sim.fresh()
+            self.sim.lib.sim_blocking_time(1)
+            self.sim.lib.sim_can_alone(1)
+            if node_id:
+                self.sim.write_handoff(link=0, node_id=node_id, bitrate=1000000)
+            self.sim.boot(keep_ram=bool(node_id))
+            self.assertLess(self.longest_step(10000), 5)
+
+    def test_allocation_once_another_node_appears(self):
+        self.sim.lib.sim_can_alone(1)
+        self.sim.boot()
+        self.run_until(lambda: False, 5, [])
+        s = self.server()
+        self.sim.lib.sim_can_alone(0)
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+
+
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCANCanOnlyAndTimeout(unittest.TestCase):
     geometry = 1

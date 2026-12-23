@@ -123,6 +123,11 @@ bool hal_can_send(const dc_frame_t* f)
     return true;
 }
 
+bool hal_can_sent(void)
+{
+    return (R(CAN_TSR) & CAN_TSR_TME_ALL) == CAN_TSR_TME_ALL;
+}
+
 bool hal_can_error(void)
 {
     const uint32_t lec = (R(CAN_ESR) >> CAN_ESR_LEC_POS) & 7U;

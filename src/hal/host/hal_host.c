@@ -65,6 +65,7 @@ static struct {
     uint32_t px4[5];
     /* CAN */
     int can_on, can_listen, can_err, app_emulation;
+    int can_alone, can_waiting;  /* nobody acknowledges: frames in the transmit mailboxes */
     uint8_t can_node;
     uint32_t can_rate, bus_rate;
 #if MUBL_DRONECAN
@@ -297,6 +298,7 @@ bool hal_can_start(uint32_t bitrate, bool listen_only)
     sim.can_node = 0;
     sim.rx_n = 0;
     sim.can_err = 0;
+    sim.can_waiting = 0;
     return true;
 }
 
@@ -318,6 +320,9 @@ static void tx_push(const dc_frame_t* f)
     sim.tx_n++;
 }
 
+#define CAN_MAILBOXES 3
+static dc_frame_t waiting[CAN_MAILBOXES];
+
 bool hal_can_send(const dc_frame_t* f)
 {
     if (!sim.can_on) return false;
@@ -325,10 +330,21 @@ bool hal_can_send(const dc_frame_t* f)
         sim.errors |= ERR_LISTEN_SEND;
         return false;
     }
+    if (sim.can_alone) {
+        if (sim.can_waiting == CAN_MAILBOXES) {  /* as the drivers: wait, then drop them all */
+            pass_us(MUBL_CAN_TX_TIMEOUT_MS * 1000U);
+            sim.can_waiting = 0;
+            return false;
+        }
+        waiting[sim.can_waiting++] = *f;
+        return true;
+    }
     tx_push(f);
     pass_us(130U);                              /* a full frame at 1 Mbit/s */
     return true;
 }
+
+bool hal_can_sent(void) { return sim.can_waiting == 0; }
 
 bool hal_can_error(void)
 {
@@ -586,6 +602,13 @@ uint32_t sim_uart_baud(int port) { return sim.uart[port].on ? sim.uart[port].bau
 
 #if MUBL_DRONECAN
 void sim_can_bus_bitrate(uint32_t rate) { sim.bus_rate = rate; }
+/* 1: no other node acknowledges, so frames stay in the mailboxes; 0: one does, and they go out. */
+void sim_can_alone(int on)
+{
+    sim.can_alone = on;
+    for (int i = 0; !on && i < sim.can_waiting; i++) tx_push(&waiting[i]);
+    if (!on) sim.can_waiting = 0;
+}
 uint32_t sim_can_bitrate(void) { return sim.can_on ? sim.can_rate : 0U; }
 int sim_can_listen_only(void) { return sim.can_listen; }
 
