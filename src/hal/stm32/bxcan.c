@@ -99,8 +99,8 @@ bool hal_can_receive(dc_frame_t* f)
         f->len = (uint8_t)((rdtr & 0xFU) > 8U ? 8U : (rdtr & 0xFU));
         f->flags = 0;
         f->iface = 0;
-        mubl_put32(f->data, lo);
-        mubl_put32(f->data + 4, hi);
+        mubl_put32_aligned(f->data, lo);
+        mubl_put32_aligned(f->data + 4, hi);
         return true;
     }
 }
@@ -117,8 +117,8 @@ bool hal_can_send(const dc_frame_t* f)
     }
     const uint32_t mb = (R(CAN_TSR) >> CAN_TSR_CODE_POS) & 3U;
     R(CAN_TDTR(mb)) = f->len;
-    R(CAN_TDLR(mb)) = mubl_get32(f->data);
-    R(CAN_TDHR(mb)) = mubl_get32(f->data + 4);
+    R(CAN_TDLR(mb)) = mubl_get32_aligned(f->data);
+    R(CAN_TDHR(mb)) = mubl_get32_aligned(f->data + 4);
     R(CAN_TIR(mb)) = (f->id << 3) | CAN_TIR_IDE | CAN_TIR_TXRQ;
     return true;
 }

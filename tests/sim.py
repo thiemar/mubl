@@ -38,14 +38,14 @@ HEADERS = ['src/mubl.h', 'src/mubl_config.h', 'src/mubl_defs.h', 'boards/sim/boa
            'src/hal/host/usb_host.h', 'src/hal/host/crc_model.h']
 
 
-def frame_sources(geometry, frame):
-    return [] if geometry == 4 else ['src/dronecan/%s/dronecan.c' % frame]
+def frame_sources(geometry, frame, defines):
+    return [] if geometry == 4 or (defines or {}).get('MUBL_DRONECAN') == 0 else ['src/dronecan/%s/dronecan.c' % frame]
 
 
 def build(geometry=1, defines=None, frame='classic'):
     defines = dict(defines or {})
     flags = ['-DSIM_GEOMETRY=%d' % geometry] + ['-D%s=%s' % kv for kv in sorted(defines.items())]
-    sources = SOURCES + frame_sources(geometry, frame)
+    sources = SOURCES + frame_sources(geometry, frame, defines)
     if defines.get('MUBL_HW_CRC32'):
         # The CRC unit's driver against a model of the unit, whose clock follows hal_init/hal_deinit
         sources += ['src/hal/stm32/crc_hw.c', 'src/hal/host/crc_model.c']
@@ -68,7 +68,7 @@ def build(geometry=1, defines=None, frame='classic'):
 def build_exe(main, geometry=1, defines=None, extra=()):
     """An executable of the simulation plus `main` (e.g. tests/sim_pty.c)."""
     lib_flags = ['-DSIM_GEOMETRY=%d' % geometry] + ['-D%s=%s' % kv for kv in sorted((defines or {}).items())]
-    sources = SOURCES + frame_sources(geometry, 'classic') + [main] + list(extra)
+    sources = SOURCES + frame_sources(geometry, 'classic', defines) + [main] + list(extra)
     digest = hashlib.sha1(' '.join(lib_flags + sources).encode()).hexdigest()[:10]
     out = os.path.join(BUILD, os.path.splitext(os.path.basename(main))[0] + '_' + digest)
     stamp = max(os.path.getmtime(os.path.join(ROOT, p)) for p in sources + HEADERS)

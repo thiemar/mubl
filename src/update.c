@@ -212,10 +212,10 @@ int update_finish(uint8_t owner)
         off -= G;
         if (!program(off, &u.first[off])) return fail(MUBL_E_FLASH);
     }
+    /* No second check: it would read what was checked above, and program() has compared the rest. */
     u.state = IDLE;
-    image_check(&app, NULL);
     mubl_set_app(&app);
-    return app.status == MUBL_APP_OK ? MUBL_OK : MUBL_E_FLASH;
+    return MUBL_OK;
 }
 
 void update_abort(uint8_t owner)

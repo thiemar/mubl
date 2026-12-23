@@ -162,7 +162,7 @@ bool hal_can_receive(dc_frame_t* f)
             f->len = len;
             f->flags = fdf ? DC_FRAME_FLAG_FD : 0U;
             f->iface = 0;
-            for (uint32_t i = 0; i < (len + 3U) / 4U; i++) mubl_put32(&f->data[4U * i], WORD(e + 2U + i));
+            for (uint32_t i = 0; i < (len + 3U) / 4U; i++) mubl_put32_aligned(&f->data[4U * i], WORD(e + 2U + i));
         }
         R(FDCAN_RXF0A) = gi;
         if (ok) return true;
@@ -180,14 +180,12 @@ bool hal_can_send(const dc_frame_t* f)
         }
     }
     uint8_t dlc = 0;
-    while (dlc_len[dlc] < f->len) dlc++;
+    while (dlc_len[dlc] < f->len) dlc++;             /* exact: dc_tiny_send pads to a length CAN FD has */
     const uint32_t pi = (R(FDCAN_TXFQS) >> 16) & 0x1FU, e = TX_WORD + pi * ESIZE;
     WORD(e) = (1U << 30) | (f->id & 0x1FFFFFFFU);    /* XTD */
     WORD(e + 1U) = ((uint32_t)dlc << 16) | (MUBL_CAN_FD ? (1U << 21) : 0U) |
                    (MUBL_CAN_FD && MUBL_CAN_FD_DATA_BITRATE ? (1U << 20) : 0U);
-    uint8_t padded[64] = {0};
-    memcpy(padded, f->data, f->len);
-    for (uint32_t i = 0; i < (dlc_len[dlc] + 3U) / 4U; i++) WORD(e + 2U + i) = mubl_get32(&padded[4U * i]);
+    for (uint32_t i = 0; i < (f->len + 3U) / 4U; i++) WORD(e + 2U + i) = mubl_get32_aligned(&f->data[4U * i]);
     R(FDCAN_TXBAR) = 1U << pi;
     return true;
 }

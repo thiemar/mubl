@@ -41,6 +41,8 @@ bool hal_flash_program(uint32_t addr, const uint8_t* data);
 #if MUBL_DRONECAN
 #include "dronecan.h"
 
+MUBL_STATIC_ASSERT(offsetof(dc_frame_t, data) % 4U == 0U, "the drivers move frame data in words");
+
 /* (Re)start the controller.  Listen-only sends nothing, not even ACKs (autobaud).  Until
  * hal_can_filter is called every extended data frame is received. */
 bool hal_can_start(uint32_t bitrate, bool listen_only);

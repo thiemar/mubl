@@ -129,6 +129,17 @@ static inline uint32_t mubl_get32(const uint8_t* p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+/* The same for word-aligned data; a single access also on Cortex-M0, which has no unaligned ones. */
+static inline uint32_t mubl_get32_aligned(const uint8_t* p)
+{
+    uint32_t v;
+    __builtin_memcpy(&v, __builtin_assume_aligned(p, 4), sizeof v);
+    return v;
+}
+static inline void mubl_put32_aligned(uint8_t* p, uint32_t v)
+{
+    __builtin_memcpy(__builtin_assume_aligned(p, 4), &v, sizeof v);
+}
 static inline void mubl_put32(uint8_t* p, uint32_t v)
 {
     p[0] = (uint8_t)v;
