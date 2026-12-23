@@ -215,6 +215,57 @@ class DroneCAN(unittest.TestCase):
         self.assertTrue(self.run_until(lambda: self.sim.boots() > boots, 2, [s]))
         self.assertTrue(got and got[0].response.ok)
 
+    def begin(self, s, nid, path='app.bin'):
+        P = dronecan.uavcan.protocol.file
+        s.request(P.BeginFirmwareUpdate.Request(source_node_id=127, image_file_remote_path=P.Path(path=path)), nid,
+                  lambda e: None)
+
+    def test_unreadable_file_keeps_the_application(self):
+        """Nothing is erased before the file server has sent the start of an image."""
+        img = make_image(self.sim, seed=3)
+        self.sim.load(img)
+        self.sim.set_hold(1)
+        self.sim.boot()
+        s = self.server(b'')
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+        nid = self.sim.node_id()
+        with self.assertLogs('dronecan.app.file_server', 'ERROR'):
+            self.begin(s, nid, 'missing.bin')
+            self.assertTrue(self.run_until(lambda: 'file server not responding' in self.logs, 10, [s]))
+        self.begin(s, nid)                                 # app.bin is empty
+        self.assertTrue(self.run_until(lambda: 'empty file' in self.logs, 10, [s]))
+        self.run_until(lambda: False, 1.5, [s])
+        self.assertEqual(self.status[nid].health, HEALTH_ERROR)
+        self.assertEqual(self.sim.app_status(), APP_OK)
+        self.assertEqual(self.sim.flash(0, len(img)), img)
+        # and the node is not stuck: the next request updates it
+        new = make_image(self.sim, size=20000, seed=4)
+        with open(os.path.join(self.tmp, 'app.bin'), 'wb') as f:
+            f.write(new)
+        self.begin(s, nid)
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 30, [s]))
+        self.assertEqual(self.sim.flash(0, len(new)), new)
+
+    def test_serial_update_starts_before_first_read(self):
+        """Another link may begin an update while DroneCAN waits for its file: it keeps it."""
+        self.sim.boot()
+        s = self.server(make_image(self.sim, seed=5))
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+        c = SerialClient(self.sim, port=0)
+        c.identify()
+        self.files.close()
+        self.closers.remove(self.files)
+        self.begin(s, self.sim.node_id())
+        self.run_until(lambda: False, 0.5, [s])
+        self.assertEqual(c.erase(), OK)
+        self.files = dronecan.app.file_server.FileServer(s, lookup_paths=[self.tmp])
+        self.closers.append(self.files)
+        self.assertTrue(self.run_until(lambda: 'cannot start' in self.logs, 10, [s]))
+        img = make_image(self.sim, seed=6)
+        c.upload(img)
+        self.assertEqual(self.sim.run(100), STATE_APP)
+        self.assertEqual(self.sim.flash(0, len(img)), img)
+
     def test_busy_while_serial_updates(self):
         self.sim.boot()
         s = self.server(make_image(self.sim))

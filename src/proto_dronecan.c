@@ -194,10 +194,6 @@ static void begin_update(uint32_t now)
 {
     d.failed = 0;
     mubl_hold(LINK);
-    if (update_begin(LINK) != MUBL_OK) {
-        fail("erase failed");
-        return;
-    }
     d.updating = 1;
     d.offset = 0;
     d.retries = MUBL_DC_READ_RETRIES;
@@ -237,6 +233,17 @@ static void on_read(const dc_transfer_t* t, uint32_t now)
     if (dc_view_uavcan_protocol_file_ReadResponse(t->payload, t->length, &v, TAO) < 0 || v.error.value != 0) {
         d.read_at = now;                      /* treated like a lost response: retry */
         return;
+    }
+    /* The old application is given up only once the server has produced the start of a new one. */
+    if (d.offset == 0U) {
+        if (v.data.len == 0U) {
+            fail("empty file");
+            return;
+        }
+        if (update_begin(LINK) != MUBL_OK) {          /* erase failed, or another link began an update */
+            fail("cannot start");
+            return;
+        }
     }
     const int r = update_write(LINK, d.offset, v.data.data, v.data.len);
     if (r != MUBL_OK) {

@@ -89,7 +89,8 @@ All links drive one update engine (`src/update.c`):
 - **Sequential writes, erase on demand.**  Each sector is erased when the first byte for it arrives
   (blank sectors are skipped), so links keep running between erases and small images do not pay for
   a whole-region erase.  The first sector is erased when the update begins, which makes the old
-  application unbootable immediately.
+  application unbootable immediately.  Over DroneCAN that is when the first data arrives: a missing
+  or empty file, or a file server that never answers, leaves the old application in place.
 - **First block last.**  The first `max(8, programming unit)` bytes (initial SP and reset vector)
   are held in RAM.  When the image is complete, sectors after it that are not blank are erased, the
   image is validated with the held bytes substituted, and only then are they programmed, last unit
@@ -119,7 +120,8 @@ library), generated into `src/dronecan/{classic,fd}` by `tools/gen_dronecan.sh`.
   version from the board ID; 16-byte unique ID), RestartNode, BeginFirmwareUpdate.
 - **Update**: `uavcan.protocol.file.Read`, 256 bytes at a time, one request outstanding, 1 s timeout,
   5 retries; a short read ends the file.  The node boots the image if it validates, otherwise stays
-  with health ERROR.  Optional LogMessage on start, success and failure (`MUBL_DC_LOG`).
+  with health ERROR (also when nothing was read and the old application is intact: RestartNode or a
+  power cycle starts it).  Optional LogMessage on start, success and failure (`MUBL_DC_LOG`).
 - **CAN FD** on G4 and H7 (`MUBL_CAN_FD`, optional bit-rate switching with `MUBL_CAN_FD_DATA_BITRATE`, with
   transmitter delay compensation).  FDCAN recovers from bus-off itself; bxCAN uses automatic bus-off
   recovery.

@@ -4,7 +4,8 @@
  * The image is written in order.  Each sector is erased when the first byte for it arrives (an
  * already blank sector is not erased again), so the links keep running between erases and small
  * images do not pay for erasing the whole region.  The first sector is erased when the update
- * begins, which makes the old application unbootable at once.
+ * begins, which makes the old application unbootable at once (over DroneCAN an update begins when
+ * the first data arrives, so a file the server does not have costs nothing).
  *
  * The first MUBL_HOLD_SIZE bytes (the initial SP and reset vector) are kept in RAM and their flash
  * left erased.  When the image is complete, sectors after it that are not blank are erased, the
