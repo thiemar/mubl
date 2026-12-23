@@ -43,9 +43,10 @@ class GD32E230(unittest.TestCase):
 
     def test_unsupported_baud_leaves_uart_reachable(self):
         self.client.identify()
-        result = self.client.command(bytes([SET_BAUD]) + struct.pack('<I', 2000000) + bytes([EOC]))
-        self.assertEqual(result[1], INVALID)
-        self.assertEqual(self.client.sync(), OK)
+        for baud in (460800, 2000000):           # the main loop at 8 MHz keeps up with 230400
+            result = self.client.command(bytes([SET_BAUD]) + struct.pack('<I', baud) + bytes([EOC]))
+            self.assertEqual(result[1], INVALID)
+            self.assertEqual(self.client.sync(), OK)
         self.sim.write_handoff(link=LINK_SERIAL, baud=2000000)
         self.sim.boot(keep_ram=True)
         self.assertEqual(self.client.sync(), OK)

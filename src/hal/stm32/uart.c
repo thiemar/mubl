@@ -2,6 +2,10 @@
  * USART ports 0 and 1 (MUBL_UARTn_INSTANCE), polled, 8N1, 16x oversampling.  A port without an RX
  * pin is single-wire half-duplex on its TX pin (HDSEL, open drain with pull-up); its receiver is
  * off while it transmits, so it does not hear itself.
+ *
+ * A byte must be read before the next one is complete: at 400000 baud and G4's 16 MHz that is 400
+ * cycles, less than one pass of the main loop with every link.  The receive FIFO (8 bytes on G4, 16 on
+ * H7) gives the loop that much longer.
  */
 #include "hal/hal.h"
 #include "stm32.h"
@@ -84,7 +88,12 @@ void hal_uart_start(uint8_t port, uint32_t baud)
     if (!half) stm32_pin_af(p->rx, false, true);
     R(port, BRR) = (clock_of(port) + baud / 2U) / baud;
     R(port, CR3) = half ? USART_CR3_HDSEL : 0U;
+#if STM32_USART_FIFO
+    R(port, CR1) = USART_CR1_FIFOEN;
+    R(port, CR1) = USART_CR1_FIFOEN | UE | USART_CR1_TE | USART_CR1_RE;
+#else
     R(port, CR1) = UE | USART_CR1_TE | USART_CR1_RE;
+#endif
 }
 
 int hal_uart_getc(uint8_t port)

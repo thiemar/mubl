@@ -273,15 +273,13 @@
 #ifndef MUBL_SERIAL_BAUD
 #define MUBL_SERIAL_BAUD 115200
 #endif
-/* Boards with a clock-dependent UART ceiling may define MUBL_SERIAL_MAX_BAUD
- * to reject unsupported SET_BAUD requests and fall back on an invalid handoff rate. */
-#if MUBL_FAMILY == MUBL_FAMILY_GD32E230
+/* The fastest rate SET_BAUD accepts; a handoff's rate outside 2400 to this gives way to the default.
+ * 1 Mbaud is what the slowest STM32 UART clock here can generate (G4, 16 MHz / 16).  GD32E230 could
+ * too, but at 8 MHz its main loop only keeps up with the bytes to about 300000 baud. */
 #ifndef MUBL_SERIAL_MAX_BAUD
-#define MUBL_SERIAL_MAX_BAUD 1000000U   /* IRC8M, 8x oversampling */
+#define MUBL_SERIAL_MAX_BAUD (MUBL_FAMILY == MUBL_FAMILY_GD32E230 ? 230400U : 1000000U)
 #endif
-#if MUBL_SERIAL_MAX_BAUD > 1000000U || MUBL_SERIAL_BAUD > MUBL_SERIAL_MAX_BAUD
-#error "GD32E230 USART0 requires a default baud within its configured limit (up to 1 MHz)"
-#endif
+#if MUBL_FAMILY == MUBL_FAMILY_GD32E230
 #ifndef MUBL_SERIAL_CHIP_DES
 #define MUBL_SERIAL_CHIP_DES "GD32E230,?"
 #endif

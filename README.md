@@ -135,10 +135,14 @@ Interoperability: tested against sfwa-dronecan's pydronecan-compatible `Centrali
 The PX4/ArduPilot bootloader protocol, revision 5, as `uploader.py`, QGroundControl and Mission
 Planner use it: `GET_SYNC`, `GET_DEVICE` (BL_REV 5, BOARD_ID, BOARD_REV, FW_SIZE, VEC_AREA,
 EXTF_SIZE 0), `CHIP_ERASE`, `PROG_MULTI` (≤ 252 bytes), `GET_CRC`, `GET_OTP`, `GET_SN`, `GET_CHIP`,
-`GET_CHIP_DES`, `GET_VERSION`, `SET_BAUD`, `BOOT`.  Erase and program need sync and identify first.
+`GET_CHIP_DES`, `GET_VERSION`, `SET_BAUD` (2400 to `MUBL_SERIAL_MAX_BAUD`: 1 Mbaud, 230400 on GD32E230),
+`BOOT`.  Erase and program need sync and identify first.
 `GET_CRC` covers the region as it will be after `BOOT`; `BOOT` validates the image and answers
 FAILED if it does not pass.  ArduPilot's `uploader.py` runs against it unmodified (on a dedicated
 port and on a port shared with SRXL2).
+
+The UARTs are polled.  G4 and H7 use the receive FIFO; elsewhere a byte must be read before the next
+one has arrived, so a rate is only usable if one pass of the main loop is shorter than a byte.
 
 ## USB
 

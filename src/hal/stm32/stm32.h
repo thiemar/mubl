@@ -50,6 +50,7 @@
 #define USART_RDR 0x24U
 #define USART_TDR 0x28U
 #define USART_CR1_UE (1U << 0)
+#define USART_CR1_FIFOEN (1U << 29)     /* STM32_USART_FIFO; writable while UE is 0 */
 /* v1 (F4): SR DR BRR CR1 CR2 CR3 */
 #define USART1_SR 0x00U
 #define USART1_DR 0x04U
@@ -193,6 +194,9 @@
 #endif
 #ifndef STM32_USART_V1
 #define STM32_USART_V1 0
+#endif
+#ifndef STM32_USART_FIFO
+#define STM32_USART_FIFO 0
 #endif
 
 /* Instance tables from MUBL_UARTn_INSTANCE / MUBL_CAN_INSTANCE. */

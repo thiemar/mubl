@@ -8,7 +8,7 @@ import time
 import unittest
 
 from clients import FAILED, INVALID, OK, NoReply, SerialClient
-from sim import (APP_OK, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_HOST, Sim, build_exe, make_image, mubl_image)
+from sim import (APP_OK, LINK_SERIAL, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_HOST, Sim, build_exe, make_image, mubl_image)
 
 UPLOADER = os.environ.get('UPLOADER_PY', os.path.join(ROOT, '..', 'ardupilot', 'Tools', 'scripts', 'uploader.py'))
 
@@ -129,6 +129,17 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(NoReply):
             self.c.command([0x21, 0x20], timeout_ms=50)
         self.c.baud = 921600
+        self.assertEqual(self.c.sync(), OK)
+
+    def test_unsupported_baud_leaves_uart_reachable(self):
+        self.sim.boot()
+        self.c.identify()
+        for baud in (300, 2399, 1000001, 3000000):
+            self.assertEqual(self.c.command(bytes([0x33]) + baud.to_bytes(4, 'little') + b'\x20')[1], INVALID)
+            self.assertEqual(self.c.sync(), OK)
+        self.sim.fresh()
+        self.sim.write_handoff(link=LINK_SERIAL, baud=3000000)
+        self.sim.boot(keep_ram=True)
         self.assertEqual(self.c.sync(), OK)
 
     def test_erase_longer_than_the_session_timeout(self):

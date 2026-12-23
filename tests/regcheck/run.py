@@ -56,6 +56,7 @@ def usart_v2(rxne='USART_ISR_RXNE', txe='USART_ISR_TXE'):
 
 
 USART_V2 = usart_v2()
+USART_FIFO = usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + same('USART_CR1_FIFOEN')
 
 USART_V1 = [reg('USART1_' + f, 'USART_TypeDef', '0', f) for f in ('SR', 'DR', 'BRR', 'CR1', 'CR3')] + \
     [('USART1_CR1_UE', 'USART_CR1_UE'), ('USART_CR1_RE', 'USART_CR1_RE'), ('USART_CR1_TE', 'USART_CR1_TE'),
@@ -232,7 +233,7 @@ FDCAN = [reg('FDCAN_' + f, 'FDCAN_GlobalTypeDef', '0', f) for f in (
     [('FDCAN1_BASE', 'FDCAN1_BASE'), ('FDCAN2_BASE', 'FDCAN2_BASE'), ('FDCAN_RAM', 'SRAMCAN_BASE'),
      reg('FDCAN_TDCR', 'FDCAN_GlobalTypeDef', '0', 'TDCR'), ('FDCAN_DBTP_TDC', 'FDCAN_DBTP_TDC'),
      ('8U', 'FDCAN_TDCR_TDCO_Pos'), ('7U', 'FDCAN_PSR_BO_Pos')]
-H7 = CORE + CORE_M3 + GPIO + IWDG + usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + FDCAN + \
+H7 = CORE + CORE_M3 + GPIO + IWDG + USART_FIFO + FDCAN + \
     [reg('&RCC_' + f, 'RCC_TypeDef', 'RCC_BASE', f) for f in ('CR', 'CFGR', 'D2CCIP1R', 'AHB4RSTR', 'APB1LRSTR',
                                                               'APB1HRSTR', 'APB2RSTR', 'AHB4ENR', 'APB1LENR',
                                                               'APB1HENR', 'APB2ENR', 'AHB2ENR')] + \
@@ -307,7 +308,7 @@ G4_USB_FS = [('USB_EPR(1)', 'offsetof(USB_TypeDef, EP1R)'), ('USB_EPR(3)', 'offs
      ('CRS_CR_CEN', 'CRS_CR_CEN'), ('CRS_CR_AUTOTRIMEN', 'CRS_CR_AUTOTRIMEN'),
      ('CRS_CFGR_SYNCSRC_POS', 'CRS_CFGR_SYNCSRC_Pos'), ('CRS_SYNC_USB << CRS_CFGR_SYNCSRC_POS', 'CRS_CFGR_SYNCSRC_1'),
      ('CRS_BIT', 'RCC_APB1ENR1_CRSEN'), ('CRS_BIT', 'RCC_APB1RSTR1_CRSRST')]
-G4 = CORE + CORE_M3 + GPIO + IWDG + usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + FDCAN_G4 + G4_USB_FS + \
+G4 = CORE + CORE_M3 + GPIO + IWDG + USART_FIFO + FDCAN_G4 + G4_USB_FS + \
     [reg('&RCC_' + f, 'RCC_TypeDef', 'RCC_BASE', f) for f in ('CR', 'CFGR', 'AHB1RSTR', 'AHB2RSTR', 'APB1RSTR1',
                                                               'APB1RSTR2', 'APB2RSTR', 'AHB1ENR', 'AHB2ENR',
                                                               'APB1ENR1', 'APB1ENR2', 'APB2ENR', 'CCIPR', 'CRRCR')] + \
