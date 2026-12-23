@@ -231,18 +231,19 @@ a bad CRC or another board's ID is rejected rather than booted as raw.  A raw im
 corrupted one is not caught, but an interrupted update still never boots, because the first block
 (the vectors) is written last.  `tbs-lucid-h7` sets `MUBL_RAW_IMAGES` by default.
 
-CRCs, by the instruction counts of the generated loops (not measured):
+CRCs, by counting the cycles of the built code in an emulator, without flash wait states (not measured
+on hardware):
 
 | | CRC-32 | CRC-64 (legacy format, PX4 handoff) |
 | --- | --- | --- |
-| F3, G4, H7 | CRC unit (`MUBL_HW_CRC32`): words fed with each byte's bits reversed, result reversed; about 3 cycles a byte | 16-entry table |
-| F4 | software, 16-entry table (its CRC unit cannot do the reflected CRC-32) | 16-entry table |
-| GD32E230 | software, 16-entry table | 16-entry table |
+| F3, G4, H7 | CRC unit (`MUBL_HW_CRC32`), which reverses the bits of each input byte and of the result; about 2.3 cycles a byte | 16-entry table |
+| F4 | CRC unit, whole words, the bits reversed with `RBIT`; about 3 cycles a byte, so about 20 ms for a 1 MB image at 168 MHz | 16-entry table |
+| GD32E230 | software, 16-entry table; about 23 cycles a byte | 16-entry table |
 | F0 | software, bit by bit: about 90 cycles a byte, so about 45 ms for a 24 KB image at 48 MHz | bit by bit |
 
 F0 trades boot time for size: no tables (`MUBL_CRC32_TABLE`, `MUBL_CRC64_TABLE`) and no CRC-unit
 driver, which there would cost more than the 50-byte loop it replaces.  `MUBL_HW_CRC32` turns the
-driver on for an F0 board that wants the faster check.
+driver on for an F0 board that wants the faster check (about 3.3 cycles a byte, 2 ms, for 84 B).
 
 The descriptor is found by scanning from offset 8, word aligned; its size is bounded by the
 application region before anything is read.  A raw image is protected against interrupted updates

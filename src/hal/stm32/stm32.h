@@ -153,7 +153,7 @@
 #define FDCAN_CCCR_FDOE (1U << 8)
 #define FDCAN_CCCR_BRSE (1U << 9)
 
-/* ---- CRC unit (F0, F3, H7: input/output bit reversal and INIT; F4's has neither) ------------ */
+/* ---- CRC unit (input/output bit reversal and INIT, except F4's: STM32_CRC_V1) ---------------- */
 
 #define CRC_DR 0x00U
 #define CRC_CR 0x08U
@@ -194,6 +194,9 @@
 #endif
 #ifndef STM32_USART_V1
 #define STM32_USART_V1 0
+#endif
+#ifndef STM32_CRC_V1
+#define STM32_CRC_V1 0
 #endif
 #ifndef STM32_USART_FIFO
 #define STM32_USART_FIFO 0

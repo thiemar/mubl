@@ -162,11 +162,16 @@ def otg(core_vbden):
     return checks
 
 
-def crc_unit(enr, bit):
+def crc_unit_v1(enr, bit):
     return [('STM32_CRC', 'CRC_BASE'), reg('CRC_DR', 'CRC_TypeDef', '0', 'DR'), reg('CRC_CR', 'CRC_TypeDef', '0', 'CR'),
-            reg('CRC_INIT', 'CRC_TypeDef', '0', 'INIT'), ('CRC_CR_RESET', 'CRC_CR_RESET'),
-            ('CRC_CR_REV_IN_BYTE', 'CRC_CR_REV_IN_0'), ('CRC_CR_REV_OUT', 'CRC_CR_REV_OUT'),
-            ('CRC_CLOCK_BIT', bit), ('&CRC_CLOCK_ENR', '(RCC_BASE + offsetof(RCC_TypeDef, %s))' % enr)]
+            ('CRC_CR_RESET', 'CRC_CR_RESET'), ('CRC_CLOCK_BIT', bit),
+            ('&CRC_CLOCK_ENR', '(RCC_BASE + offsetof(RCC_TypeDef, %s))' % enr)]
+
+
+def crc_unit(enr, bit):
+    return crc_unit_v1(enr, bit) + [
+        reg('CRC_INIT', 'CRC_TypeDef', '0', 'INIT'), ('CRC_CR_REV_IN_BYTE', 'CRC_CR_REV_IN_0'),
+        ('CRC_CR_REV_OUT', 'CRC_CR_REV_OUT')]
 
 
 PARTS = {
@@ -220,6 +225,7 @@ F4 = CORE + CORE_M3 + GPIO + IWDG + USART_V1 + BXCAN + \
      ('USART4_BIT', 'RCC_APB1ENR_UART4EN'), ('USART5_BIT', 'RCC_APB1ENR_UART5EN')] + \
     [reg('&FLASH_' + f, 'FLASH_TypeDef', 'FLASH_R_BASE', f) for f in ('ACR', 'KEYR', 'SR', 'CR', 'OPTCR')] + \
     [('FLASH_OPTCR_WDG_SW', 'FLASH_OPTCR_WDG_SW')]
+F4 += crc_unit_v1('AHB1ENR', 'RCC_AHB1ENR_CRCEN')
 F4 += [('STM32_OTG', 'USB_OTG_FS_PERIPH_BASE'), ('OTG_CLOCK_BIT', 'RCC_AHB2ENR_OTGFSEN'),
        ('OTG_CLOCK_BIT', 'RCC_AHB2RSTR_OTGFSRST'), ('&RCC_AHB2ENR', '(RCC_BASE + offsetof(RCC_TypeDef, AHB2ENR))'),
        ('&RCC_AHB2RSTR', '(RCC_BASE + offsetof(RCC_TypeDef, AHB2RSTR))')]

@@ -256,6 +256,10 @@ class BootH7RawImages(BootH7):
         self.assertEqual(self.sim.errors(), 0)
 
 
+class BootF4CrcUnit(Boot):
+    defines = {'MUBL_HW_CRC32': 1, 'STM32_CRC_V1': 1}
+
+
 class BootH7CrcUnit(BootH7):
     """As on the hardware: CRC-32 in the CRC unit, whose clock hal_deinit stops (the handoff to the
     application must be written before that)."""
@@ -388,6 +392,10 @@ class UpdateH7RawImages(UpdateH7):
     image_fmt = 'raw'
 
 
+class UpdateF4CrcUnit(Update):
+    defines = {'MUBL_HW_CRC32': 1, 'STM32_CRC_V1': 1}
+
+
 class UpdateH7CrcUnit(UpdateH7):
     defines = {'MUBL_HW_CRC32': 1}
 
@@ -490,12 +498,21 @@ class HardwareCrc(unittest.TestCase):
     """src/hal/stm32/crc_hw.c (CRC-32 in the CRC unit) against a model of the unit."""
 
     def test_against_model(self):
+        self.check()
+
+    def test_f4_unit(self):
+        self.check('STM32_CRC_V1')
+
+    def test_without_rbit(self):
+        self.check('STM32_CORTEX_M0')
+
+    def check(self, *variant):
         import subprocess
         from sim import BUILD, CC, ROOT
-        out = os.path.join(BUILD, 'crc_hw_test')
+        out = os.path.join(BUILD, '_'.join(('crc_hw_test',) + variant))
         os.makedirs(BUILD, exist_ok=True)
         subprocess.check_call([CC, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DMUBL_CRC_MODEL',
-                               '-DMUBL_HW_CRC32=1', '-I' + os.path.join(ROOT, 'boards/sim'),
+                               *['-D%s=1' % v for v in variant], '-DMUBL_HW_CRC32=1', '-I' + os.path.join(ROOT, 'boards/sim'),
                                '-I' + os.path.join(ROOT, 'src'), '-I' + os.path.join(ROOT, 'src/dronecan/classic'),
                                os.path.join(ROOT, 'tests', 'crc_hw_test.c'),
                                os.path.join(ROOT, 'src', 'hal', 'stm32', 'crc_hw.c'),
