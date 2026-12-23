@@ -32,9 +32,11 @@ HEALTH_ERROR = 2
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCAN(unittest.TestCase):
     geometry = 1
+    frame = 'classic'
+    defines = {}
 
     def setUp(self):
-        self.sim = Sim(self.geometry).fresh()
+        self.sim = Sim(self.geometry, defines=self.defines, frame=self.frame).fresh()
         self.clock = VirtualClock()
         self.bus = VirtualBus(self.clock)
         self.sim.set_time(int(self.clock() * 1000))
@@ -47,7 +49,7 @@ class DroneCAN(unittest.TestCase):
             c.close()
 
     def node(self, node_id=None, **kw):
-        return Node(self.bus.attach(), node_id=node_id, clock=self.clock, **kw)
+        return Node(self.bus.attach(), node_id=node_id, clock=self.clock, send_canfd=self.frame == 'fd', **kw)
 
     def server(self, image=None, allocate=True):
         """Node 127: allocator, monitor and file server for app.bin."""
@@ -254,6 +256,12 @@ class DroneCANH7(DroneCAN):
     geometry = 2
 
 
+class DroneCANFD(DroneCANH7):
+    """The CAN FD build (src/dronecan/fd) with peers that send CAN FD."""
+    frame = 'fd'
+    defines = {'MUBL_CAN_FD': 1}
+
+
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCANWaitAlloc(DroneCAN):
     def setUp(self):
@@ -306,6 +314,7 @@ class DroneCANWaitAlloc(DroneCAN):
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCANCanOnlyAndTimeout(unittest.TestCase):
     geometry = 1
+    frame = 'classic'
 
     def _make_sim(self, defines):
         self.sim = Sim(self.geometry, defines=defines).fresh()

@@ -265,7 +265,7 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `f042-usb` | STM32F042C6 (µCAN) | USB (DroneCAN with `-DMUBL_DRONECAN=1`) | 8 KiB (13 KiB with DroneCAN); no crystal |
 | `f303-node` | STM32F303CC | DroneCAN, serial, SRXL2 | PX4 handoff |
 | `f303-usb` | STM32F303CC | USB, serial, SRXL2 | fixed D+ pull-up; no CAN (shared packet memory) |
-| `f405-node` | STM32F405RG | USB, serial, DroneCAN, SRXL2 | sector 0 (16 KiB, 156 B free); AP_Periph and PX4 handoff |
+| `f405-node` | STM32F405RG | USB, serial, DroneCAN, SRXL2 | sector 0 (16 KiB, 248 B free); AP_Periph and PX4 handoff |
 | `matek-mr24-30` | STM32G431KB (Mateksys mR24-30) | USB, serial | 16 KiB bootloader, 108 KiB app, top 4 KiB config kept; PA/LNA/fan held off |
 | `g474-node` | STM32G474RE | USB, DroneCAN (CAN FD), serial, SRXL2 | dual-bank 512 KiB flash, 24 MHz crystal |
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
@@ -350,29 +350,29 @@ call-graph output plus an exception frame; it is an upper bound.
 
 | Board | Links | Flash | RAM | Stack |
 | --- | --- | ---: | ---: | ---: |
-| f042-can | DroneCAN | 7,468 B | 1,656 B | 388 B |
-| f042-node | DroneCAN, SRXL2, serial (no LogMessage) | 11,576 B | 2,136 B | 444 B |
-| f042-usb | USB | 7,840 B | 840 B | 316 B |
-| f042-usb | USB, DroneCAN | 12,524 B | 2,176 B | 388 B |
-| f042-node | all four | 15,284 B | 2,672 B | 444 B |
-| f303-node | DroneCAN, serial, SRXL2 | 12,292 B | 2,144 B | 412 B |
-| f303-usb | USB, serial, SRXL2 | 10,924 B | 1,332 B | 412 B |
-| f405-node | all four | 16,228 B | 2,672 B | 412 B |
-| g474-node | all four (CAN FD) | 16,636 B | 2,688 B | 816 B |
-| matek-mr24-30 | USB, serial | 9,852 B | 1,168 B | 332 B |
-| h743-node | all four | 16,504 B | 2,720 B | 432 B |
-| h735-node | USB, DroneCAN (CAN FD), serial | 15,488 B | 2,576 B | 816 B |
-| h735g-dk | USB | 8,688 B | 896 B | 308 B |
-| tbs-lucid-h7 | USB, DroneCAN, serial | 15,160 B | 2,560 B | 432 B |
-| tbs-lucid-h7 | USB | 8,932 B | 896 B | 316 B |
-| f042, serial only | | 5,800 B | 640 B | 348 B |
-| f042, SRXL2 only | | 6,176 B | 536 B | 436 B |
+| f042-can | DroneCAN | 7,504 B | 1,656 B | 388 B |
+| f042-node | DroneCAN, SRXL2, serial (no LogMessage) | 11,620 B | 2,136 B | 444 B |
+| f042-usb | USB | 7,852 B | 840 B | 316 B |
+| f042-usb | USB, DroneCAN | 12,584 B | 2,176 B | 388 B |
+| f042-node | all four | 15,316 B | 2,672 B | 444 B |
+| f303-node | DroneCAN, serial, SRXL2 | 12,200 B | 2,144 B | 412 B |
+| f303-usb | USB, serial, SRXL2 | 10,932 B | 1,332 B | 412 B |
+| f405-node | all four | 16,136 B | 2,672 B | 412 B |
+| g474-node | all four (CAN FD) | 16,376 B | 2,688 B | 800 B |
+| matek-mr24-30 | USB, serial | 9,860 B | 1,168 B | 332 B |
+| h743-node | all four | 16,396 B | 2,720 B | 432 B |
+| h735-node | USB, DroneCAN (CAN FD), serial | 15,252 B | 2,576 B | 800 B |
+| h735g-dk | USB | 8,696 B | 896 B | 308 B |
+| tbs-lucid-h7 | USB, DroneCAN, serial | 15,052 B | 2,560 B | 432 B |
+| tbs-lucid-h7 | USB | 8,940 B | 896 B | 316 B |
+| f042, serial only | | 5,828 B | 640 B | 348 B |
+| f042, SRXL2 only | | 6,196 B | 536 B | 436 B |
 
 USB costs 3.7 KB on the F0 peripheral (driver, descriptors and a second protocol instance), and
-3.5 KB (F4) to 3.6 KB (H7) on the OTG core.
+3.4 KB (F4) to 3.6 KB (H7) on the OTG core.
 
-On the F042, DroneCAN's LogMessage costs 520 B, RestartNode 184 B and the legacy CRC-64 format
-256 B (`MUBL_DC_LOG`, `MUBL_DC_RESTART`, `MUBL_IMAGE_FORMATS`).  Cortex-M0 has no divide instruction;
+On the F042, DroneCAN's LogMessage costs 392 B, RestartNode 132 B and the legacy CRC-64 format
+260 B (`MUBL_DC_LOG`, `MUBL_DC_RESTART`, `MUBL_IMAGE_FORMATS`).  Cortex-M0 has no divide instruction;
 `src/hal/stm32/divide.c` replaces libgcc's 276-byte division helpers with a 54-byte loop.
 
 ## Testing
@@ -384,7 +384,7 @@ USB host that enumerates the device) as a shared library and runs:
 | File | Covers | Needs |
 | --- | --- | --- |
 | `test_core.py` | boot policy, every image check, handoff and its CRC, boot-loop counting, ECC faults, the update engine on F0/F4/G4/H7 flash, power loss at every operation (also of raw images with `MUBL_RAW_IMAGES`), `app/mubl_app.h`, the Cortex-M0 divide against native division, the CRC-unit driver against a model of the unit, and boot, update and handoff with that model in the simulation (its clock stops in `hal_deinit`) | |
-| `test_dronecan.py` | allocation, GetNodeInfo, autobaud, `FirmwareUpdater` end to end, AP_Periph and PX4 handoffs, RestartNode, rejected images, a file server lost mid-update, busy with another link | sfwa-dronecan checkout at `../dronecan` (`SFWA_DRONECAN=`) |
+| `test_dronecan.py` | allocation, GetNodeInfo, autobaud, `FirmwareUpdater` end to end, AP_Periph and PX4 handoffs, RestartNode, rejected images, a file server lost mid-update, busy with another link; the CAN FD build with CAN FD peers | sfwa-dronecan checkout at `../dronecan` (`SFWA_DRONECAN=`) |
 | `test_serial.py` | ArduPilot's `uploader.py` unmodified through a pseudo-terminal; protocol edge cases | `../ardupilot/Tools/scripts/uploader.py` (`UPLOADER_PY=`); a pty (the macOS sandbox denies them) |
 | `test_gd32e230.py` | GD32E230 flash limits, full-sized image, interrupted serial upload, wrong board ID, baud and handoff recovery | |
 | `test_srxl2.py` | handshake against Spektrum's reference slave, the update packet with `tools/mubl_srxl2.py` (its protocol class, and its command line through a pseudo-terminal), retries, 400 kbaud (also with answers lost while the device holds the fast rate) | a pty for the command-line test |

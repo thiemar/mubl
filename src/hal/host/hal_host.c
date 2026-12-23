@@ -588,7 +588,6 @@ int sim_can_listen_only(void) { return sim.can_listen; }
 /* sfwa_dronecan.vbus.CNodeLibrary interface */
 int sim_rx(uint32_t id, const uint8_t* data, uint8_t len, uint8_t fd, uint64_t now_us)
 {
-    (void)fd;
     (void)now_us;
     if (sim.state != STATE_BOOTLOADER || !sim.can_on || len == 0U || len > DC_FRAME_MAX) return 0;
     if (sim.bus_rate != 0U && sim.bus_rate != sim.can_rate) {
@@ -601,6 +600,7 @@ int sim_rx(uint32_t id, const uint8_t* data, uint8_t len, uint8_t fd, uint64_t n
     memset(f, 0, sizeof *f);
     f->id = id;
     f->len = len;
+    f->flags = fd ? DC_FRAME_FLAG_FD : 0U;
     memcpy(f->data, data, len);
     sim.rx_n++;
     return 1;
