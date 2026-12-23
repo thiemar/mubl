@@ -84,7 +84,7 @@ static int control(uint8_t type, uint8_t request, uint16_t value, uint16_t index
         return out_token(0, NULL, 0) == USBM_ACK && h.step() ? done : FAILED;
     }
     while (done < length) {
-        n = (uint16_t)(length - done > 64U ? 64U : length - done);
+        n = (uint16_t)(length - done > 64 ? 64 : length - done);
         r = out_token(0, data + done, n);
         if (r == USBM_STALL) return STALLED;
         if (r != USBM_ACK) return FAILED;
