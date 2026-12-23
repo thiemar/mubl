@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 from clients import OK, SerialClient
-from sim import (APP_BAD_BOARD, APP_OK, LINK_DRONECAN, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_ALLOC, Sim,
+from sim import (APP_BAD_BOARD, APP_OK, LINK_DRONECAN, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_ALLOC, STAY_HOLD_PIN, Sim,
                  make_image, mubl_image)
 
 DC = os.environ.get('SFWA_DRONECAN', os.path.join(ROOT, '..', 'dronecan'))
@@ -65,7 +65,13 @@ class DroneCAN(unittest.TestCase):
         self.files = dronecan.app.file_server.FileServer(s, lookup_paths=[self.tmp])
         self.closers.append(self.files)
         self.logs = []
-        s.add_handler(dronecan.uavcan.protocol.debug.LogMessage, lambda e: self.logs.append(e.message.text.decode()))
+        self.log_levels = []
+
+        def on_log(e):
+            self.assertEqual(e.message.source.decode(), 'mubl')
+            self.logs.append(e.message.text.decode())
+            self.log_levels.append(e.message.level.value)
+        s.add_handler(dronecan.uavcan.protocol.debug.LogMessage, on_log)
         self.status = {}
         s.add_handler(dronecan.uavcan.protocol.NodeStatus,
                       lambda e: self.status.__setitem__(e.transfer.source_node_id, e.message))
@@ -94,8 +100,14 @@ class DroneCAN(unittest.TestCase):
         crc1, crc2 = struct.unpack_from('<II', img, 0x200 + 8)
         self.assertEqual(info.software_version.image_crc, crc2 << 32 | crc1)
         self.assertEqual(bytes(info.hardware_version.unique_id)[:12], bytes(range(0xA0, 0xAC)))
-        self.assertEqual(info.hardware_version.major, 9999 >> 8)
-        self.assertEqual(self.status[nid].mode, MODE_MAINTENANCE)
+        self.assertEqual((info.hardware_version.major, info.hardware_version.minor), (9999 >> 8, 9999 & 0xFF))
+        self.assertEqual(info.software_version.optional_field_flags, 3)             # VCS commit and image CRC
+        self.assertEqual(len(info.hardware_version.certificate_of_authenticity), 0)
+        self.run_until(lambda: False, 2, [s])
+        for status in (info.status, self.status[nid]):
+            self.assertEqual((status.health, status.mode, status.sub_mode), (0, MODE_MAINTENANCE, 0))
+            self.assertEqual(status.vendor_specific_status_code, APP_OK | STAY_HOLD_PIN << 8)
+        self.assertAlmostEqual(self.status[nid].uptime_sec, self.sim.now() / 1000, delta=1.1)
         self.assertEqual(self.sim.errors(), 0)
 
     def test_autobaud(self):
@@ -135,7 +147,8 @@ class DroneCAN(unittest.TestCase):
         self.assertEqual(self.sim.state(), STATE_APP)
         self.assertEqual(self.sim.flash(0, len(img)), img)
         self.assertEqual(self.sim.read_handoff()['node_id'], nid)
-        self.assertIn('update complete', self.logs)
+        self.assertEqual(self.logs, ['update started', 'update complete'])
+        self.assertEqual(self.log_levels, [1, 1])                 # INFO
         self.assertEqual(self.sim.errors(), 0)
 
     def test_rejected_image(self):
@@ -149,6 +162,7 @@ class DroneCAN(unittest.TestCase):
         got = []
         s.request(req, nid, got.append)
         self.assertTrue(self.run_until(lambda: 'image rejected' in self.logs, 30, [s]))
+        self.assertEqual(self.log_levels, [1, 3])                 # ERROR
         self.assertEqual(got[0].response.error, 0)
         self.run_until(lambda: False, 1.5, [s])
         self.assertEqual(self.status[nid].health, HEALTH_ERROR)
