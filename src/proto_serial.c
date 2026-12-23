@@ -279,6 +279,7 @@ static void rx(serial_t* s, uint8_t b, uint32_t now)
         mubl_detected(s->link);
     }
     execute(s, op);
+    s->last = mubl_now();     /* time spent erasing is not the host's silence */
 }
 
 static void session_poll(serial_t* s, uint32_t now)

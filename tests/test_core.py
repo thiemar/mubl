@@ -158,6 +158,18 @@ class Boot(unittest.TestCase):
         self.assertEqual(self.sim.stay_reason(), STAY_BOOT_LOOP)
         self.assertEqual(self.sim.run(3 * BOOT_DELAY), STATE_BOOTLOADER)
 
+    def test_update_restarts_boot_count(self):
+        """The count was the old application's: a new one gets all its attempts."""
+        self.test_boot_loop()
+        c = SerialClient(self.sim, 0)
+        c.identify()
+        c.upload(make_image(self.sim, seed=2))
+        for attempt in range(1, 4):
+            self.assertEqual(self.sim.run(BOOT_DELAY + 10), STATE_APP, attempt)
+            self.assertEqual(self.sim.read_handoff()['boot_attempts'], attempt)
+            self.sim.app_reset()
+        self.assertEqual(self.sim.stay_reason(), STAY_BOOT_LOOP)
+
     def test_confirmed_boot_resets_count(self):
         self.sim.load(make_image(self.sim))
         self.sim.boot()

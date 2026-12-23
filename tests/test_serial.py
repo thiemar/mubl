@@ -131,6 +131,20 @@ class Protocol(unittest.TestCase):
         self.c.baud = 921600
         self.assertEqual(self.c.sync(), OK)
 
+    def test_erase_longer_than_the_session_timeout(self):
+        """The time an erase takes is not silence from the host."""
+        sim = Sim(2, {'SIM_ERASE_MS_PER_KIB': 40}).fresh()
+        sim.lib.sim_blocking_time(1)
+        sim.load(os.urandom(sim.app_size))
+        sim.boot()
+        c = SerialClient(sim, port=0)
+        c.identify()
+        start = sim.now()
+        self.assertEqual(c.command([0x23, 0x20], timeout_ms=60000)[1], OK)
+        self.assertGreater(sim.now() - start, 30000)
+        sim.run(5)
+        self.assertEqual(c.program(b'\1\2\3\4'), OK)
+
     def test_abandoned_update_is_released(self):
         self.sim.boot()
         self.c.identify()

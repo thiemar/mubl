@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from clients import FAILED, OK, NoReply, SerialClient, UsbSerialClient
-from sim import (BUILD, CC, LINK_SERIAL, LINK_USB, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_HOST, STAY_NO,
+from sim import (BUILD, CC, LINK_SERIAL, LINK_USB, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_ALLOC, STAY_HOST, STAY_NO,
                  STAY_REQUESTED, STAY_USB, Sim, build_exe, make_image, mubl_image)
 from test_serial import UPLOADER
 
@@ -110,6 +110,15 @@ class Attach:
         self.assertEqual(self.sim.run(40), STATE_APP)
         self.assertEqual(self.sim.read_handoff()['link'], LINK_USB)
 
+    def test_uart_host_outlasts_usb(self):
+        """A host that took the UART keeps the bootloader when the USB cable goes."""
+        boot_with_host(self.sim, self.img)
+        self.sim.run(500)
+        SerialClient(self.sim).identify()
+        self.assertEqual(self.sim.stay_reason(), STAY_HOST)
+        self.sim.usb_plug(0)
+        self.assertEqual(self.sim.run(3000), STATE_BOOTLOADER)
+
     def test_suspended_host_boots(self):
         boot_with_host(self.sim, self.img)
         self.sim.run(1500)
@@ -131,6 +140,18 @@ class Attach:
         self.sim.boot()
         self.sim.run(3000)
         self.assertEqual(self.sim.state(), STATE_BOOTLOADER)
+
+    def test_host_seen_while_waiting_for_allocation(self):
+        """Once the wait ends the USB host holds the bootloader, and unplugging it boots."""
+        sim = Sim(1, dict(self.DEFINES, MUBL_DC_WAIT_ALLOC=1, MUBL_DC_ALLOC_TIMEOUT_MS=2000)).fresh()
+        boot_with_host(sim, self.img)
+        sim.run(1500)
+        self.assertEqual(sim.stay_reason(), STAY_ALLOC)
+        self.assertEqual(sim.usb_connected(), 1)
+        self.assertEqual(sim.run(5000), STATE_BOOTLOADER)
+        self.assertEqual(sim.stay_reason(), STAY_USB)
+        sim.usb_plug(0)
+        self.assertEqual(sim.run(600), STATE_APP)
 
     def test_usb_stay_off(self):
         sim = Sim(1, dict(self.DEFINES, MUBL_USB_STAY=0)).fresh()

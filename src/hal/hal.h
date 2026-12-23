@@ -20,7 +20,7 @@ void hal_led(bool on);
 __attribute__((noreturn)) void hal_reset(void);
 
 /* Leave the bootloader: hal_deinit returns the peripherals and clocks to their reset state (the
- * handoff is written after it), then hal_start_app jumps. */
+ * handoff is written before it), then hal_start_app jumps. */
 void hal_deinit(void);
 __attribute__((noreturn)) void hal_start_app(void);
 

@@ -212,6 +212,10 @@ static int injecting(void)
     return sim.inject_at != 0U && sim.ops == sim.inject_at;
 }
 
+#ifndef SIM_ERASE_MS_PER_KIB
+#define SIM_ERASE_MS_PER_KIB 8U                /* 1 s per 128 KiB sector */
+#endif
+
 bool hal_flash_erase(uint32_t start)
 {
     uint32_t s, e;
@@ -223,7 +227,7 @@ bool hal_flash_erase(uint32_t start)
     }
     power_loss_check();
     const uint32_t off = s - MUBL_FLASH_BASE, n = e - s;
-    pass_us(n / 1024U * 8000U);                /* about 8 ms per KiB (1 s per 128 KiB sector) */
+    pass_us(n / 1024U * SIM_ERASE_MS_PER_KIB * 1000U);
     if (injecting()) {
         for (uint32_t i = 0; i < n; i++) {
             if (rnd() & 1U) flash[off + i] = 0xFF;

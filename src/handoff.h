@@ -9,7 +9,8 @@
 /* Read (and consume) whatever the application left: the native block, then the compatibility
  * structures that are enabled. */
 void handoff_read(mubl_request_t* req);
-/* Leave the session details for the application; called after hal_deinit, just before the jump. */
+/* Leave the session details for the application; called before hal_deinit, which stops
+ * the CRC unit. */
 void handoff_write(const mubl_session_t* s, uint8_t boot_attempts);
 
 #if MUBL_COMPAT_PX4_CAN

@@ -28,7 +28,8 @@ Mateksys mR24-30 (`matek-mr24-30`). See [Hardware tests](#hardware-tests) for co
 ## How it boots
 
 After reset µBL reads the handoff the application may have left, checks the application, starts
-its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (default 1 s) after reset unless:
+its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (default 1 s; 0 on a board with only
+DroneCAN) after reset unless:
 
 | Stays because | |
 | --- | --- |
@@ -38,13 +39,15 @@ its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (defau
 | a host started using a link | serial `GET_SYNC` + identify, any SRXL2 update packet, DroneCAN BeginFirmwareUpdate (and GetNodeInfo with `MUBL_DC_HOLD_ON_GETNODEINFO`) |
 | boot loop | the application did not confirm `MUBL_MAX_BOOT_ATTEMPTS` boots in a row |
 | a USB host is connected | start-of-frame packets within the boot delay (`MUBL_USB_STAY`, on by default); until the host goes away (`MUBL_USB_GONE_MS` without frames: unplugged or suspended), `BOOT` or a reset |
+| no DroneCAN node ID yet | `MUBL_DC_WAIT_ALLOC`, on by default on a board with only DroneCAN, or the application's handoff asked for it; the boot delay then starts once a node ID is allocated.  Without an allocator the application never starts, unless `MUBL_DC_ALLOC_TIMEOUT_MS` is set |
 
 Traffic alone never holds the bootloader: on an aircraft the CAN bus and the SRXL2 receiver are
-always talking, and a valid application must still start on time.  An update in progress always
+always talking, and a valid application must still start on time (or, on a board that waits for a
+node ID, as soon as it has one).  An update in progress always
 holds it.
 
-Leaving: links stop, peripherals and the GPIO ports used are reset, clocks return to the reset
-configuration, the handoff block is written, then VTOR (or on Cortex-M0, a copy of the vectors to
+Leaving: links stop, the handoff block is written, peripherals and the GPIO ports used are reset, clocks
+return to the reset configuration, then VTOR (or on Cortex-M0, a copy of the vectors to
 SRAM mapped at address 0), MSP and a jump.  See [app/README.md](app/README.md) for what the
 application can rely on.
 
