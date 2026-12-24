@@ -55,9 +55,10 @@ $(error DDR3-1600 requires cv181x)
 endif
 DDR_FLAGS := -DDDR_FAMILY=$(DDR_FAMILY_ID) -DDDR_BUILD=$(DDR_BUILD_ID)
 DDR_PATH := src/hal/sg2002/ddr
-# Disable gp-relative relaxation: gp is not initialized before either entry point runs.
+# Linker relaxation shortens calls and address loads.  ld/mubl.ld.S defines no __global_pointer$, so
+# nothing is addressed relative to gp, which neither entry point sets.
 # Omit the 'A' extension: µBL runs single-threaded without atomic instructions.
-ARCH := -march=rv64imc_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -msmall-data-limit=0
+ARCH := -march=rv64imc_zicsr_zifencei -mabi=lp64 -mcmodel=medany -msmall-data-limit=0
 ARCH_CFLAGS := -fno-asynchronous-unwind-tables -fno-unwind-tables
 LIBGCC :=
 HAL_SRCS := src/hal/sg2002/start.S src/hal/sg2002/system.c src/hal/sg2002/park.c \
@@ -89,6 +90,11 @@ LTO ?= -flto
 CFLAGS := $(ARCH) $(ARCH_CFLAGS) $(DDR_FLAGS) -Os -g $(LTO) -std=c11 -ffreestanding -fno-common \
 	-ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns -fstack-usage \
 	-Wall -Wextra -Wshadow -Wundef -Werror -MMD -MP $(INCLUDES) $(EXTRA_CFLAGS) $(if $(CALLGRAPH),-fcallgraph-info=su)
+ifeq ($(filter f0 sg2002,$(FAMILY)),)
+# 70 to 270 B smaller on Cortex-M4 and M7, 40 B on M23, but larger on M0 (Arm GNU 14.3) and on RV64
+# (160 B, GCC 15.2)
+CFLAGS += -fno-section-anchors -fno-schedule-insns2
+endif
 LDFLAGS := $(ARCH) -Os $(LTO) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 	-Wl,-Map=$(BUILD)/mubl.map -T $(BUILD)/mubl.ld
 
@@ -107,7 +113,8 @@ $(BUILD)/board-dir: FORCE
 	@mkdir -p $(@D)
 	@echo '$(BOARD_KEY)' | cmp -s - $@ || echo '$(BOARD_KEY)' > $@
 
-$(OBJS): $(BUILD)/board-dir
+# So must a change of compiler flags: with LTO, old objects would bring their old flags to the link.
+$(OBJS): $(BUILD)/board-dir Makefile $(wildcard $(BOARD_DIR)/board.mk)
 
 $(BUILD)/mubl.ld: ld/mubl.ld.S $(BOARD_DIR)/board.h src/mubl_config.h src/mubl_defs.h $(BUILD)/board-dir
 	@mkdir -p $(@D)

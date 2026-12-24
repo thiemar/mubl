@@ -62,21 +62,34 @@ static struct {
     uint8_t rx[DC_TINY_BUFFER_SIZE];
 } d;
 
-/* Encoding space, used by one transfer at a time. */
-static union {
-    struct {
-        struct uavcan_protocol_GetNodeInfoResponse msg;
-        uint8_t buf[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];
-    } info;
-    struct {
-        struct uavcan_protocol_file_ReadRequest msg;
-        uint8_t buf[UAVCAN_PROTOCOL_FILE_READ_REQUEST_MAX_SIZE];
-    } read;
-    struct {
-        struct uavcan_protocol_debug_LogMessage msg;
-        uint8_t buf[UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_MAX_SIZE];
-    } log;
-} scratch;
+/* The four largest messages are encoded here, straight into this buffer, rather than through the
+ * generated structures and encoders: about 340 B less flash and 570 B less RAM.  Every field up to
+ * the last array starts on a byte boundary.  A type's signature covers its whole definition, so a
+ * change to any of them stops the build here. */
+MUBL_STATIC_ASSERT(UAVCAN_PROTOCOL_NODESTATUS_SIGNATURE == 0x0F0868D0C1A7C6F1ULL, "put_status");
+MUBL_STATIC_ASSERT(UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_SIGNATURE == 0xEE468A8121C46A9EULL, "on_get_node_info");
+MUBL_STATIC_ASSERT(UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_SIGNATURE == 0xD654A48E0C049D75ULL, "log_text");
+MUBL_STATIC_ASSERT(UAVCAN_PROTOCOL_FILE_READ_REQUEST_SIGNATURE == 0x8DCDCA939F33F678ULL, "send_read");
+static uint8_t out[UAVCAN_PROTOCOL_FILE_READ_REQUEST_MAX_SIZE];     /* used by one transfer at a time */
+
+/* Append a message's last array at out[n]: only its elements on classic CAN (TAO), after a 7-bit
+ * length on CAN FD.  Returns the message's length. */
+static uint16_t put_text(uint32_t n, const char* text, uint32_t len)
+{
+#if TAO
+    memcpy(&out[n], text, len);
+    return (uint16_t)(n + len);
+#else
+    uint32_t bits = len;                      /* its low bits are not written yet */
+    for (uint32_t i = 0; i < len; i++) {
+        const uint8_t c = (uint8_t)text[i];
+        out[n++] = (uint8_t)(bits << 1 | c >> 7);
+        bits = c;
+    }
+    out[n++] = (uint8_t)(bits << 1);
+    return (uint16_t)n;
+#endif
+}
 
 void dc_frame_send(const dc_frame_t* frame)
 {
@@ -88,44 +101,37 @@ static uint32_t random_between(uint32_t lo, uint32_t hi)
     return lo + mubl_random() % (hi - lo + 1U);
 }
 
-static void status_fields(struct uavcan_protocol_NodeStatus* ns, uint32_t now)
+/* NodeStatus at out[0..6]: uptime, health:2 mode:3 sub_mode:3, vendor status */
+static void put_status(uint32_t now)
 {
-    ns->uptime_sec = now / 1000U;
-    ns->health = d.failed ? UAVCAN_PROTOCOL_NODESTATUS_HEALTH_ERROR
-                 : mubl_app()->status != MUBL_APP_OK ? UAVCAN_PROTOCOL_NODESTATUS_HEALTH_WARNING
-                 : UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK;
-    ns->mode = d.updating ? UAVCAN_PROTOCOL_NODESTATUS_MODE_SOFTWARE_UPDATE : UAVCAN_PROTOCOL_NODESTATUS_MODE_MAINTENANCE;
-    ns->sub_mode = 0;
-    ns->vendor_specific_status_code = (uint16_t)(mubl_app()->status | (mubl_stay_reason() << 8));
+    const uint8_t health = d.failed ? UAVCAN_PROTOCOL_NODESTATUS_HEALTH_ERROR
+                           : mubl_app()->status != MUBL_APP_OK ? UAVCAN_PROTOCOL_NODESTATUS_HEALTH_WARNING
+                           : UAVCAN_PROTOCOL_NODESTATUS_HEALTH_OK;
+    const uint8_t mode = d.updating ? UAVCAN_PROTOCOL_NODESTATUS_MODE_SOFTWARE_UPDATE : UAVCAN_PROTOCOL_NODESTATUS_MODE_MAINTENANCE;
+    mubl_put32(out, now / 1000U);
+    out[4] = (uint8_t)(health << 6 | mode << 3);
+    out[5] = mubl_app()->status;
+    out[6] = mubl_stay_reason();
 }
 
 static void send_status(uint32_t now)
 {
-    struct uavcan_protocol_NodeStatus ns;
-    uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
-    status_fields(&ns, now);
-    const int32_t n = dc_encode_uavcan_protocol_NodeStatus(&ns, buf, TAO);
-    if (n < 0) return;
+    put_status(now);
     dc_tiny_send(&d.tiny, DC_TRANSFER_MESSAGE, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED,
-                 0, PRIORITY, d.tid_status++, buf, (uint16_t)n);
+                 0, PRIORITY, d.tid_status++, out, UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE);
 }
 
 static void log_text(uint8_t level, const char* text)
 {
 #if MUBL_DC_LOG
-    struct uavcan_protocol_debug_LogMessage* m = &scratch.log.msg;
-    memset(m, 0, sizeof *m);
-    m->level.value = level;
-    memcpy(m->source.data, "mubl", 4);
-    m->source.len = 4;
-    while (text[m->text.len] != '\0' && m->text.len < sizeof m->text.data) {
-        m->text.data[m->text.len] = (uint8_t)text[m->text.len];
-        m->text.len++;
-    }
-    const int32_t n = dc_encode_uavcan_protocol_debug_LogMessage(m, scratch.log.buf, TAO);
-    if (n < 0) return;
+    static const char source[] = {'m', 'u', 'b', 'l'};
+    uint32_t len = 0;
+    while (text[len] != '\0') len++;                     /* at most 90 */
+    out[0] = (uint8_t)(level << 5 | sizeof source);
+    memcpy(&out[1], source, sizeof source);
     dc_tiny_send(&d.tiny, DC_TRANSFER_MESSAGE, UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_ID,
-                 UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_CRC_SEED, 0, PRIORITY_LOW, d.tid_log++, scratch.log.buf, (uint16_t)n);
+                 UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_CRC_SEED, 0, PRIORITY_LOW, d.tid_log++, out,
+                 put_text(1U + sizeof source, text, len));
 #else
     (void)level;
     (void)text;
@@ -140,29 +146,27 @@ static void respond(const dc_transfer_t* t, uint16_t id, uint16_t seed, const ui
 
 static void on_get_node_info(const dc_transfer_t* t, uint32_t now)
 {
-    struct uavcan_protocol_GetNodeInfoResponse* r = &scratch.info.msg;
     const mubl_app_t* app = mubl_app();
-    memset(r, 0, sizeof *r);
-    status_fields(&r->status, now);
-    if (app->status == MUBL_APP_OK) {
-        r->software_version.major = app->major;
-        r->software_version.minor = app->minor;
+    static const char name[] = MUBL_BOARD_NAME;
+    MUBL_STATIC_ASSERT(sizeof name - 1U <= 80U, "MUBL_BOARD_NAME is too long");
+    memset(out, 0, 41);                                  /* everything before the name */
+    put_status(now);
+    if (app->status == MUBL_APP_OK) {                    /* software version */
+        out[7] = app->major;
+        out[8] = app->minor;
         if (app->format == MUBL_FMT_AP || app->format == MUBL_FMT_LEGACY) {
-            r->software_version.optional_field_flags = UAVCAN_PROTOCOL_SOFTWAREVERSION_OPTIONAL_FIELD_FLAG_VCS_COMMIT |
-                                                       UAVCAN_PROTOCOL_SOFTWAREVERSION_OPTIONAL_FIELD_FLAG_IMAGE_CRC;
-            r->software_version.vcs_commit = app->vcs_commit;
-            r->software_version.image_crc = app->crc;
+            out[9] = UAVCAN_PROTOCOL_SOFTWAREVERSION_OPTIONAL_FIELD_FLAG_VCS_COMMIT |
+                     UAVCAN_PROTOCOL_SOFTWAREVERSION_OPTIONAL_FIELD_FLAG_IMAGE_CRC;
+            mubl_put32(&out[10], app->vcs_commit);
+            mubl_put32(&out[14], (uint32_t)app->crc);
+            mubl_put32(&out[18], (uint32_t)(app->crc >> 32));
         }
     }
-    r->hardware_version.major = MUBL_HW_VERSION_MAJOR;
-    r->hardware_version.minor = MUBL_HW_VERSION_MINOR;
-    memcpy(r->hardware_version.unique_id, d.uid, sizeof d.uid);
-    static const char name[] = MUBL_BOARD_NAME;
-    MUBL_STATIC_ASSERT(sizeof name - 1U <= sizeof r->name.data, "MUBL_BOARD_NAME is too long");
-    memcpy(r->name.data, name, sizeof name - 1U);
-    r->name.len = sizeof name - 1U;
-    respond(t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED,
-            scratch.info.buf, dc_encode_uavcan_protocol_GetNodeInfoResponse(r, scratch.info.buf, TAO));
+    out[22] = MUBL_HW_VERSION_MAJOR;                     /* hardware version */
+    out[23] = MUBL_HW_VERSION_MINOR;
+    memcpy(&out[24], d.uid, sizeof d.uid);               /* then out[40]: no certificate */
+    respond(t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, out,
+            put_text(41, name, sizeof name - 1U));
 #if MUBL_DC_HOLD_ON_GETNODEINFO
     mubl_hold(LINK);
 #endif
@@ -170,16 +174,16 @@ static void on_get_node_info(const dc_transfer_t* t, uint32_t now)
 
 static void send_read(uint32_t now)
 {
-    struct uavcan_protocol_file_ReadRequest* q = &scratch.read.msg;
-    q->offset = d.offset;
-    q->path.path.len = d.path_len;
-    memcpy(q->path.path.data, d.path, d.path_len);
-    const int32_t n = dc_encode_uavcan_protocol_file_ReadRequest(q, scratch.read.buf, TAO);
+    uint32_t n = 5;
+    mubl_put32(out, d.offset);                           /* 40 bits */
+    out[4] = 0;
+    if (!TAO) out[n++] = d.path_len;
+    memcpy(&out[n], d.path, d.path_len);
+    n += d.path_len;
     d.tid_read = (uint8_t)((d.tid_read + 1U) & 0x1FU);
     d.read_at = now + MUBL_DC_READ_TIMEOUT_MS;
-    if (n < 0) return;
     dc_tiny_send(&d.tiny, DC_TRANSFER_REQUEST, UAVCAN_PROTOCOL_FILE_READ_REQUEST_ID,
-                 UAVCAN_PROTOCOL_FILE_READ_REQUEST_CRC_SEED, d.server, PRIORITY, d.tid_read, scratch.read.buf, (uint16_t)n);
+                 UAVCAN_PROTOCOL_FILE_READ_REQUEST_CRC_SEED, d.server, PRIORITY, d.tid_read, out, (uint16_t)n);
 }
 
 static void fail(const char* why)
@@ -194,10 +198,6 @@ static void begin_update(uint32_t now)
 {
     d.failed = 0;
     mubl_hold(LINK);
-    if (update_begin(LINK) != MUBL_OK) {
-        fail("erase failed");
-        return;
-    }
     d.updating = 1;
     d.offset = 0;
     d.retries = MUBL_DC_READ_RETRIES;
@@ -237,6 +237,17 @@ static void on_read(const dc_transfer_t* t, uint32_t now)
     if (dc_view_uavcan_protocol_file_ReadResponse(t->payload, t->length, &v, TAO) < 0 || v.error.value != 0) {
         d.read_at = now;                      /* treated like a lost response: retry */
         return;
+    }
+    /* The old application is given up only once the server has produced the start of a new one. */
+    if (d.offset == 0U) {
+        if (v.data.len == 0U) {
+            fail("empty file");
+            return;
+        }
+        if (update_begin(LINK) != MUBL_OK) {          /* erase failed, or another link began an update */
+            fail("cannot start");
+            return;
+        }
     }
     const int r = update_write(LINK, d.offset, v.data.data, v.data.len);
     if (r != MUBL_OK) {
@@ -381,6 +392,9 @@ static void listen_at(uint8_t index, uint32_t now)
     (void)hal_can_error();
 }
 
+/* The periodic messages wait until the frames before them have left.  On a bus where nobody
+ * acknowledges they never do, and one more frame a second would fill the transmit mailboxes and then
+ * block every link for MUBL_CAN_TX_TIMEOUT_MS at a time. */
 void dronecan_poll(uint32_t now)
 {
     dc_frame_t f;
@@ -422,7 +436,7 @@ void dronecan_poll(uint32_t now)
             d.followup = 0;
             send_allocation();                            /* Rule D, second stage */
         }
-        if ((int32_t)(now - d.alloc_at) >= 0) {           /* Rule B */
+        if ((int32_t)(now - d.alloc_at) >= 0 && hal_can_sent()) {   /* Rule B */
             d.alloc_at = now + random_between(UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MIN_REQUEST_PERIOD_MS,
                                               UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_REQUEST_PERIOD_MS);
             d.matched = 0;
@@ -430,7 +444,7 @@ void dronecan_poll(uint32_t now)
         }
         return;
     }
-    if ((int32_t)(now - d.status_at) >= 0) {
+    if ((int32_t)(now - d.status_at) >= 0 && hal_can_sent()) {
         d.status_at = now + 1000U;
         send_status(now);
     }

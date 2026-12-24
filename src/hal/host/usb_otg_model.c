@@ -469,7 +469,7 @@ usbm_handshake_t usbm_in(uint8_t address, uint8_t ep, uint8_t *data, uint16_t *l
     *len = n;
     const uint16_t pad = (uint16_t)((n + 3u) & ~3u);  /* FIFO words */
     memmove(e->fifo, e->fifo + pad, (size_t)(e->fifo_n - (pad < e->fifo_n ? pad : e->fifo_n)));
-    e->fifo_n = (uint16_t)(e->fifo_n > pad ? e->fifo_n - pad : 0u);
+    e->fifo_n = (uint16_t)(e->fifo_n > pad ? e->fifo_n - pad : 0);
     const uint32_t pkt_mask = ep == 0 ? 3u : 0x3FFu;
     const uint32_t pkts = ((e->tsiz >> 19) & pkt_mask) - 1u;
     e->tsiz = (e->tsiz & ~((pkt_mask << 19) | (ep == 0 ? 0x7Fu : 0x7FFFFu))) | (pkts << 19) | (left - n);

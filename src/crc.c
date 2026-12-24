@@ -68,14 +68,22 @@ uint64_t crc64_update(uint64_t crc, const uint8_t* p, uint32_t n)
 #endif
 
 #if MUBL_SRXL2
+#if MUBL_DRONECAN
+#include "dronecan.h"
+#endif
 uint16_t crc16_xmodem(uint16_t crc, const uint8_t* p, uint32_t n)
 {
+#if MUBL_DRONECAN
+    return dc_crc16(crc, p, n);      /* the same polynomial */
+#else
+    /* A byte at a time without a table: x^16 + x^12 + x^5 + 1 has few enough terms to shift them. */
     while (n--) {
-        crc ^= (uint16_t)(*p++ << 8);
-        for (uint8_t i = 0; i < 8U; i++) {
-            crc = (uint16_t)((crc & 0x8000U) ? ((uint32_t)crc << 1) ^ 0x1021U : (uint32_t)crc << 1);
-        }
+        crc = (uint16_t)((uint32_t)crc << 8 | crc >> 8) ^ *p++;
+        crc ^= (uint16_t)((crc & 0xFFU) >> 4);
+        crc ^= (uint16_t)((uint32_t)crc << 12);
+        crc ^= (uint16_t)((crc & 0xFFU) << 5);
     }
     return crc;
+#endif
 }
 #endif

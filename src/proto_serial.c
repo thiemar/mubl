@@ -48,6 +48,7 @@
 
 #define BL_REV 5
 #define PROG_MAX 252
+#define MIN_BAUD 2400U                /* much slower overflows the 16-bit divider at F4's 84 MHz */
 #define COMMAND_TIMEOUT_MS 500U       /* a command not finished by then is dropped */
 #define SESSION_TIMEOUT_MS 30000U     /* an update with no commands for this long is abandoned */
 #define DEVICE_FLAGS 0x0BU            /* BL_REV, BOARD_ID, FW_SIZE asked for */
@@ -130,6 +131,15 @@ static uint8_t status_of(int r)
     return r == MUBL_OK ? OK : FAILED;
 }
 
+#if MUBL_SERIAL
+MUBL_STATIC_ASSERT(MUBL_SERIAL_BAUD >= MIN_BAUD && MUBL_SERIAL_BAUD <= MUBL_SERIAL_MAX_BAUD,
+                   "MUBL_SERIAL_BAUD is outside the rates the port accepts");
+static bool baud_ok(uint32_t baud)
+{
+    return baud >= MIN_BAUD && baud <= MUBL_SERIAL_MAX_BAUD;
+}
+#endif
+
 static void execute(serial_t* s, uint8_t op)
 {
     const uint8_t link = s->link;
@@ -206,9 +216,9 @@ static void execute(serial_t* s, uint8_t op)
         return;
     }
     case SET_BAUD:
-        if (!ready(s) || word < 1200U) break;
-#ifdef MUBL_SERIAL_MAX_BAUD
-        if (link == MUBL_LINK_SERIAL && word > MUBL_SERIAL_MAX_BAUD) break;
+        if (!ready(s)) break;
+#if MUBL_SERIAL
+        if (link == MUBL_LINK_SERIAL && !baud_ok(word)) break;
 #endif
         reply(s, NULL, 0, OK);
 #if MUBL_SERIAL
@@ -279,6 +289,7 @@ static void rx(serial_t* s, uint8_t b, uint32_t now)
         mubl_detected(s->link);
     }
     execute(s, op);
+    s->last = mubl_now();     /* time spent erasing is not the host's silence */
 }
 
 static void session_poll(serial_t* s, uint32_t now)
@@ -308,9 +319,7 @@ void serial_start(void)
     instance_start(UART_INST, MUBL_LINK_SERIAL);
     const mubl_request_t* req = mubl_request();
     uint32_t baud = req->link == MUBL_LINK_SERIAL && req->uart_baud != 0U ? req->uart_baud : MUBL_SERIAL_BAUD;
-#ifdef MUBL_SERIAL_MAX_BAUD
-    if (baud < 1200U || baud > MUBL_SERIAL_MAX_BAUD) baud = MUBL_SERIAL_BAUD;
-#endif
+    if (!baud_ok(baud)) baud = MUBL_SERIAL_BAUD;
     uart_listen(MUBL_LINK_SERIAL, MUBL_SERIAL_PORT, baud);
     mubl_session()->uart_baud = baud;
 }

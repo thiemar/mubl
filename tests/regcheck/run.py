@@ -56,6 +56,7 @@ def usart_v2(rxne='USART_ISR_RXNE', txe='USART_ISR_TXE'):
 
 
 USART_V2 = usart_v2()
+USART_FIFO = usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + same('USART_CR1_FIFOEN')
 
 USART_V1 = [reg('USART1_' + f, 'USART_TypeDef', '0', f) for f in ('SR', 'DR', 'BRR', 'CR1', 'CR3')] + \
     [('USART1_CR1_UE', 'USART_CR1_UE'), ('USART_CR1_RE', 'USART_CR1_RE'), ('USART_CR1_TE', 'USART_CR1_TE'),
@@ -161,11 +162,16 @@ def otg(core_vbden):
     return checks
 
 
-def crc_unit(enr, bit):
+def crc_unit_v1(enr, bit):
     return [('STM32_CRC', 'CRC_BASE'), reg('CRC_DR', 'CRC_TypeDef', '0', 'DR'), reg('CRC_CR', 'CRC_TypeDef', '0', 'CR'),
-            reg('CRC_INIT', 'CRC_TypeDef', '0', 'INIT'), ('CRC_CR_RESET', 'CRC_CR_RESET'),
-            ('CRC_CR_REV_IN_BYTE', 'CRC_CR_REV_IN_0'), ('CRC_CR_REV_OUT', 'CRC_CR_REV_OUT'),
-            ('CRC_CLOCK_BIT', bit), ('&CRC_CLOCK_ENR', '(RCC_BASE + offsetof(RCC_TypeDef, %s))' % enr)]
+            ('CRC_CR_RESET', 'CRC_CR_RESET'), ('CRC_CLOCK_BIT', bit),
+            ('&CRC_CLOCK_ENR', '(RCC_BASE + offsetof(RCC_TypeDef, %s))' % enr)]
+
+
+def crc_unit(enr, bit):
+    return crc_unit_v1(enr, bit) + [
+        reg('CRC_INIT', 'CRC_TypeDef', '0', 'INIT'), ('CRC_CR_REV_IN_BYTE', 'CRC_CR_REV_IN_0'),
+        ('CRC_CR_REV_OUT', 'CRC_CR_REV_OUT')]
 
 
 PARTS = {
@@ -219,6 +225,7 @@ F4 = CORE + CORE_M3 + GPIO + IWDG + USART_V1 + BXCAN + \
      ('USART4_BIT', 'RCC_APB1ENR_UART4EN'), ('USART5_BIT', 'RCC_APB1ENR_UART5EN')] + \
     [reg('&FLASH_' + f, 'FLASH_TypeDef', 'FLASH_R_BASE', f) for f in ('ACR', 'KEYR', 'SR', 'CR', 'OPTCR')] + \
     [('FLASH_OPTCR_WDG_SW', 'FLASH_OPTCR_WDG_SW')]
+F4 += crc_unit_v1('AHB1ENR', 'RCC_AHB1ENR_CRCEN')
 F4 += [('STM32_OTG', 'USB_OTG_FS_PERIPH_BASE'), ('OTG_CLOCK_BIT', 'RCC_AHB2ENR_OTGFSEN'),
        ('OTG_CLOCK_BIT', 'RCC_AHB2RSTR_OTGFSRST'), ('&RCC_AHB2ENR', '(RCC_BASE + offsetof(RCC_TypeDef, AHB2ENR))'),
        ('&RCC_AHB2RSTR', '(RCC_BASE + offsetof(RCC_TypeDef, AHB2RSTR))')]
@@ -232,7 +239,7 @@ FDCAN = [reg('FDCAN_' + f, 'FDCAN_GlobalTypeDef', '0', f) for f in (
     [('FDCAN1_BASE', 'FDCAN1_BASE'), ('FDCAN2_BASE', 'FDCAN2_BASE'), ('FDCAN_RAM', 'SRAMCAN_BASE'),
      reg('FDCAN_TDCR', 'FDCAN_GlobalTypeDef', '0', 'TDCR'), ('FDCAN_DBTP_TDC', 'FDCAN_DBTP_TDC'),
      ('8U', 'FDCAN_TDCR_TDCO_Pos'), ('7U', 'FDCAN_PSR_BO_Pos')]
-H7 = CORE + CORE_M3 + GPIO + IWDG + usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + FDCAN + \
+H7 = CORE + CORE_M3 + GPIO + IWDG + USART_FIFO + FDCAN + \
     [reg('&RCC_' + f, 'RCC_TypeDef', 'RCC_BASE', f) for f in ('CR', 'CFGR', 'D2CCIP1R', 'AHB4RSTR', 'APB1LRSTR',
                                                               'APB1HRSTR', 'APB2RSTR', 'AHB4ENR', 'APB1LENR',
                                                               'APB1HENR', 'APB2ENR', 'AHB2ENR')] + \
@@ -307,7 +314,7 @@ G4_USB_FS = [('USB_EPR(1)', 'offsetof(USB_TypeDef, EP1R)'), ('USB_EPR(3)', 'offs
      ('CRS_CR_CEN', 'CRS_CR_CEN'), ('CRS_CR_AUTOTRIMEN', 'CRS_CR_AUTOTRIMEN'),
      ('CRS_CFGR_SYNCSRC_POS', 'CRS_CFGR_SYNCSRC_Pos'), ('CRS_SYNC_USB << CRS_CFGR_SYNCSRC_POS', 'CRS_CFGR_SYNCSRC_1'),
      ('CRS_BIT', 'RCC_APB1ENR1_CRSEN'), ('CRS_BIT', 'RCC_APB1RSTR1_CRSRST')]
-G4 = CORE + CORE_M3 + GPIO + IWDG + usart_v2('USART_ISR_RXNE_RXFNE', 'USART_ISR_TXE_TXFNF') + FDCAN_G4 + G4_USB_FS + \
+G4 = CORE + CORE_M3 + GPIO + IWDG + USART_FIFO + FDCAN_G4 + G4_USB_FS + \
     [reg('&RCC_' + f, 'RCC_TypeDef', 'RCC_BASE', f) for f in ('CR', 'CFGR', 'AHB1RSTR', 'AHB2RSTR', 'APB1RSTR1',
                                                               'APB1RSTR2', 'APB2RSTR', 'AHB1ENR', 'AHB2ENR',
                                                               'APB1ENR1', 'APB1ENR2', 'APB2ENR', 'CCIPR', 'CRRCR')] + \

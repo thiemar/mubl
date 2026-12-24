@@ -24,6 +24,7 @@
     .section .isr_vector, "ax"
     .option push
     .option norvc
+    .option norelax                         /* the boot ROM expects a header of 32 bytes */
     .globl Reset_Handler
 Reset_Handler:
     j 1f

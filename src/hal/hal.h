@@ -20,7 +20,7 @@ void hal_led(bool on);
 __attribute__((noreturn)) void hal_reset(void);
 
 /* Leave the bootloader: hal_deinit returns the peripherals and clocks to their reset state (the
- * handoff is written after it), then hal_start_app jumps. */
+ * handoff is written before it), then hal_start_app jumps. */
 void hal_deinit(void);
 __attribute__((noreturn)) void hal_start_app(void);
 
@@ -41,6 +41,8 @@ bool hal_flash_program(uint32_t addr, const uint8_t* data);
 #if MUBL_DRONECAN
 #include "dronecan.h"
 
+MUBL_STATIC_ASSERT(offsetof(dc_frame_t, data) % 4U == 0U, "the drivers move frame data in words");
+
 /* (Re)start the controller.  Listen-only sends nothing, not even ACKs (autobaud).  Until
  * hal_can_filter is called every extended data frame is received. */
 bool hal_can_start(uint32_t bitrate, bool listen_only);
@@ -48,6 +50,7 @@ bool hal_can_start(uint32_t bitrate, bool listen_only);
 void hal_can_filter(uint8_t node_id);
 bool hal_can_receive(dc_frame_t* frame);
 bool hal_can_send(const dc_frame_t* frame);   /* waits up to MUBL_CAN_TX_TIMEOUT_MS for room */
+bool hal_can_sent(void);                      /* every frame has left: none waits for the bus or an ACK */
 /* True once since the last call if the controller saw a protocol error (wrong bitrate). */
 bool hal_can_error(void);
 void hal_can_stop(void);

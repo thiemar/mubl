@@ -30,7 +30,8 @@ Mateksys mR24-30 (`matek-mr24-30`) and a Sipeed LicheeRV Nano (`licheervnano`, S
 ## How it boots
 
 After reset µBL reads the handoff the application may have left, checks the application, starts
-its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (default 1 s) after reset unless:
+its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (default 1 s; 0 on a board with only
+DroneCAN) after reset unless:
 
 | Stays because | |
 | --- | --- |
@@ -40,13 +41,15 @@ its links and polls them.  It starts the application `MUBL_BOOT_DELAY_MS` (defau
 | a host started using a link | serial `GET_SYNC` + identify, any SRXL2 update packet, DroneCAN BeginFirmwareUpdate (and GetNodeInfo with `MUBL_DC_HOLD_ON_GETNODEINFO`) |
 | boot loop | the application did not confirm `MUBL_MAX_BOOT_ATTEMPTS` boots in a row |
 | a USB host is connected | start-of-frame packets within the boot delay (`MUBL_USB_STAY`, on by default); until the host goes away (`MUBL_USB_GONE_MS` without frames: unplugged or suspended), `BOOT` or a reset |
+| no DroneCAN node ID yet | `MUBL_DC_WAIT_ALLOC`, on by default on a board with only DroneCAN, or the application's handoff asked for it; the boot delay then starts once a node ID is allocated.  Without an allocator the application never starts, unless `MUBL_DC_ALLOC_TIMEOUT_MS` is set |
 
 Traffic alone never holds the bootloader: on an aircraft the CAN bus and the SRXL2 receiver are
-always talking, and a valid application must still start on time.  An update in progress always
+always talking, and a valid application must still start on time (or, on a board that waits for a
+node ID, as soon as it has one).  An update in progress always
 holds it.
 
-Leaving: links stop, peripherals and the GPIO ports used are reset, clocks return to the reset
-configuration, the handoff block is written, then VTOR (or on Cortex-M0, a copy of the vectors to
+Leaving: links stop, the handoff block is written, peripherals and the GPIO ports used are reset, clocks
+return to the reset configuration, then VTOR (or on Cortex-M0, a copy of the vectors to
 SRAM mapped at address 0), MSP and a jump.  See [app/README.md](app/README.md) for what the
 application can rely on.
 
@@ -88,7 +91,8 @@ All links drive one update engine (`src/update.c`):
 - **Sequential writes, erase on demand.**  Each sector is erased when the first byte for it arrives
   (blank sectors are skipped), so links keep running between erases and small images do not pay for
   a whole-region erase.  The first sector is erased when the update begins, which makes the old
-  application unbootable immediately.
+  application unbootable immediately.  Over DroneCAN that is when the first data arrives: a missing
+  or empty file, or a file server that never answers, leaves the old application in place.
 - **First block last.**  The first `max(8, programming unit)` bytes (initial SP and reset vector)
   are held in RAM.  When the image is complete, sectors after it that are not blank are erased, the
   image is validated with the held bytes substituted, and only then are they programmed, last unit
@@ -118,10 +122,13 @@ library), generated into `src/dronecan/{classic,fd}` by `tools/gen_dronecan.sh`.
   version from the board ID; 16-byte unique ID), RestartNode, BeginFirmwareUpdate.
 - **Update**: `uavcan.protocol.file.Read`, 256 bytes at a time, one request outstanding, 1 s timeout,
   5 retries; a short read ends the file.  The node boots the image if it validates, otherwise stays
-  with health ERROR.  Optional LogMessage on start, success and failure (`MUBL_DC_LOG`).
+  with health ERROR (also when nothing was read and the old application is intact: RestartNode or a
+  power cycle starts it).  Optional LogMessage on start, success and failure (`MUBL_DC_LOG`).
 - **CAN FD** on G4 and H7 (`MUBL_CAN_FD`, optional bit-rate switching with `MUBL_CAN_FD_DATA_BITRATE`, with
   transmitter delay compensation).  FDCAN recovers from bus-off itself; bxCAN uses automatic bus-off
   recovery.
+- With nobody on the bus to acknowledge, one frame waits in the controller; NodeStatus and allocation
+  requests then pause, so the other links are not held up.
 - One interface; hardware filters pass only service frames addressed to the node once it has an ID.
 
 Interoperability: tested against sfwa-dronecan's pydronecan-compatible `CentralizedServer`,
@@ -132,10 +139,14 @@ Interoperability: tested against sfwa-dronecan's pydronecan-compatible `Centrali
 The PX4/ArduPilot bootloader protocol, revision 5, as `uploader.py`, QGroundControl and Mission
 Planner use it: `GET_SYNC`, `GET_DEVICE` (BL_REV 5, BOARD_ID, BOARD_REV, FW_SIZE, VEC_AREA,
 EXTF_SIZE 0), `CHIP_ERASE`, `PROG_MULTI` (≤ 252 bytes), `GET_CRC`, `GET_OTP`, `GET_SN`, `GET_CHIP`,
-`GET_CHIP_DES`, `GET_VERSION`, `SET_BAUD`, `BOOT`.  Erase and program need sync and identify first.
+`GET_CHIP_DES`, `GET_VERSION`, `SET_BAUD` (2400 to `MUBL_SERIAL_MAX_BAUD`: 1 Mbaud, 230400 on GD32E230),
+`BOOT`.  Erase and program need sync and identify first.
 `GET_CRC` covers the region as it will be after `BOOT`; `BOOT` validates the image and answers
 FAILED if it does not pass.  ArduPilot's `uploader.py` runs against it unmodified (on a dedicated
 port and on a port shared with SRXL2).
+
+The UARTs are polled.  G4 and H7 use the receive FIFO; elsewhere a byte must be read before the next
+one has arrived, so a rate is only usable if one pass of the main loop is shorter than a byte.
 
 ## USB
 
@@ -222,18 +233,19 @@ a bad CRC or another board's ID is rejected rather than booted as raw.  A raw im
 corrupted one is not caught, but an interrupted update still never boots, because the first block
 (the vectors) is written last.  `tbs-lucid-h7` sets `MUBL_RAW_IMAGES` by default.
 
-CRCs, by the instruction counts of the generated loops (not measured):
+CRCs, by counting the cycles of the built code in an emulator, without flash wait states (not measured
+on hardware):
 
 | | CRC-32 | CRC-64 (legacy format, PX4 handoff) |
 | --- | --- | --- |
-| F3, G4, H7 | CRC unit (`MUBL_HW_CRC32`): words fed with each byte's bits reversed, result reversed; about 3 cycles a byte | 16-entry table |
-| F4 | software, 16-entry table (its CRC unit cannot do the reflected CRC-32) | 16-entry table |
-| GD32E230 | software, 16-entry table | 16-entry table |
+| F3, G4, H7 | CRC unit (`MUBL_HW_CRC32`), which reverses the bits of each input byte and of the result; about 2.3 cycles a byte | 16-entry table |
+| F4 | CRC unit, whole words, the bits reversed with `RBIT`; about 3 cycles a byte, so about 20 ms for a 1 MB image at 168 MHz | 16-entry table |
+| GD32E230 | software, 16-entry table; about 23 cycles a byte | 16-entry table |
 | F0 | software, bit by bit: about 90 cycles a byte, so about 45 ms for a 24 KB image at 48 MHz | bit by bit |
 
 F0 trades boot time for size: no tables (`MUBL_CRC32_TABLE`, `MUBL_CRC64_TABLE`) and no CRC-unit
 driver, which there would cost more than the 50-byte loop it replaces.  `MUBL_HW_CRC32` turns the
-driver on for an F0 board that wants the faster check.
+driver on for an F0 board that wants the faster check (about 3.3 cycles a byte, 2 ms, for 80 to 96 B).
 
 The descriptor is found by scanning from offset 8, word aligned; its size is bounded by the
 application region before anything is read.  A raw image is protected against interrupted updates
@@ -267,7 +279,7 @@ A board is `boards/<name>/board.h` (C macros) and `board.mk` (`FAMILY := f0|f3|f
 | `f042-usb` | STM32F042C6 (µCAN) | USB (DroneCAN with `-DMUBL_DRONECAN=1`) | 8 KiB (13 KiB with DroneCAN); no crystal |
 | `f303-node` | STM32F303CC | DroneCAN, serial, SRXL2 | PX4 handoff |
 | `f303-usb` | STM32F303CC | USB, serial, SRXL2 | fixed D+ pull-up; no CAN (shared packet memory) |
-| `f405-node` | STM32F405RG | USB, serial, DroneCAN, SRXL2 | sector 0 (16 KiB, 156 B free); AP_Periph and PX4 handoff |
+| `f405-node` | STM32F405RG | USB, serial, DroneCAN, SRXL2 | sector 0 (16 KiB, 788 B free); AP_Periph and PX4 handoff |
 | `matek-mr24-30` | STM32G431KB (Mateksys mR24-30) | USB, serial | 16 KiB bootloader, 108 KiB app, top 4 KiB config kept; PA/LNA/fan held off |
 | `g474-node` | STM32G474RE | USB, DroneCAN (CAN FD), serial, SRXL2 | dual-bank 512 KiB flash, 24 MHz crystal |
 | `h743-node` | STM32H743ZI (Nucleo) | USB (OTG_FS), DroneCAN (FDCAN1), serial (VCP), SRXL2 | LDO supply, HSE bypass |
@@ -422,30 +434,30 @@ call-graph output plus an exception frame; it is an upper bound.
 
 | Board | Links | Flash | RAM | Stack |
 | --- | --- | ---: | ---: | ---: |
-| f042-can | DroneCAN | 7,468 B | 1,656 B | 388 B |
-| f042-node | DroneCAN, SRXL2, serial (no LogMessage) | 11,576 B | 2,136 B | 444 B |
-| f042-usb | USB | 7,840 B | 840 B | 316 B |
-| f042-usb | USB, DroneCAN | 12,524 B | 2,176 B | 388 B |
-| f042-node | all four | 15,284 B | 2,672 B | 444 B |
-| f303-node | DroneCAN, serial, SRXL2 | 12,292 B | 2,144 B | 412 B |
-| f303-usb | USB, serial, SRXL2 | 10,924 B | 1,332 B | 412 B |
-| f405-node | all four | 16,228 B | 2,672 B | 412 B |
-| g474-node | all four (CAN FD) | 16,636 B | 2,688 B | 816 B |
-| matek-mr24-30 | USB, serial | 9,852 B | 1,168 B | 332 B |
-| h743-node | all four | 16,504 B | 2,720 B | 432 B |
-| h735-node | USB, DroneCAN (CAN FD), serial | 15,488 B | 2,576 B | 816 B |
-| h735g-dk | USB | 8,688 B | 896 B | 308 B |
-| tbs-lucid-h7 | USB, DroneCAN, serial | 15,160 B | 2,560 B | 432 B |
-| tbs-lucid-h7 | USB | 8,932 B | 896 B | 316 B |
-| licheervnano | USB (SG2002 RV64 + DDR3-1866) | 20,346 B | 872 B | 416 B |
-| f042, serial only | | 5,800 B | 640 B | 348 B |
-| f042, SRXL2 only | | 6,176 B | 536 B | 436 B |
+| f042-can | DroneCAN | 7,216 B | 1,080 B | 360 B |
+| f042-node | DroneCAN, SRXL2, serial (no LogMessage) | 11,272 B | 1,568 B | 444 B |
+| f042-usb | USB | 7,836 B | 840 B | 316 B |
+| f042-usb | USB, DroneCAN | 12,224 B | 1,608 B | 360 B |
+| f042-node | all four | 14,968 B | 2,096 B | 444 B |
+| f303-node | DroneCAN, serial, SRXL2 | 11,644 B | 1,576 B | 412 B |
+| f303-usb | USB, serial, SRXL2 | 10,820 B | 1,328 B | 412 B |
+| f405-node | all four | 15,596 B | 2,104 B | 412 B |
+| g474-node | all four (CAN FD) | 15,780 B | 2,112 B | 712 B |
+| matek-mr24-30 | USB, serial | 9,756 B | 1,168 B | 332 B |
+| h743-node | all four | 15,788 B | 2,152 B | 404 B |
+| h735-node | USB, DroneCAN (CAN FD), serial | 14,716 B | 2,000 B | 712 B |
+| h735g-dk | USB | 8,592 B | 896 B | 300 B |
+| tbs-lucid-h7 | USB, DroneCAN, serial | 14,492 B | 1,984 B | 360 B |
+| tbs-lucid-h7 | USB | 8,876 B | 896 B | 308 B |
+| licheervnano | USB (SG2002 RV64 + DDR3-1866) | 19,214 B | 872 B | 416 B |
+| f042, serial only | | 5,868 B | 640 B | 348 B |
+| f042, SRXL2 only | | 6,192 B | 536 B | 436 B |
 
 USB costs 3.7 KB on the F0 peripheral (driver, descriptors and a second protocol instance), and
-3.5 KB (F4) to 3.6 KB (H7) on the OTG core.
+3.4 KB (F4) to 3.6 KB (H7) on the OTG core.
 
-On the F042, DroneCAN's LogMessage costs 520 B, RestartNode 184 B and the legacy CRC-64 format
-256 B (`MUBL_DC_LOG`, `MUBL_DC_RESTART`, `MUBL_IMAGE_FORMATS`).  Cortex-M0 has no divide instruction;
+On the F042, DroneCAN's LogMessage costs 368 B, RestartNode 140 B and the legacy CRC-64 format
+252 B (`MUBL_DC_LOG`, `MUBL_DC_RESTART`, `MUBL_IMAGE_FORMATS`).  Cortex-M0 has no divide instruction;
 `src/hal/stm32/divide.c` replaces libgcc's 276-byte division helpers with a 54-byte loop.
 
 ## Testing
@@ -457,7 +469,7 @@ USB host that enumerates the device) as a shared library and runs:
 | File | Covers | Needs |
 | --- | --- | --- |
 | `test_core.py` | boot policy, every image check, handoff and its CRC, boot-loop counting, ECC faults, the update engine on F0/F4/G4/H7 flash, power loss at every operation (also of raw images with `MUBL_RAW_IMAGES`), `app/mubl_app.h`, the Cortex-M0 divide against native division, the CRC-unit driver against a model of the unit, and boot, update and handoff with that model in the simulation (its clock stops in `hal_deinit`) | |
-| `test_dronecan.py` | allocation, GetNodeInfo, autobaud, `FirmwareUpdater` end to end, AP_Periph and PX4 handoffs, RestartNode, rejected images, a file server lost mid-update, busy with another link | sfwa-dronecan checkout at `../dronecan` (`SFWA_DRONECAN=`) |
+| `test_dronecan.py` | allocation, GetNodeInfo, autobaud, `FirmwareUpdater` end to end, AP_Periph and PX4 handoffs, RestartNode, rejected images, missing and empty files, a file server lost mid-update, busy with another link, a bus where nobody acknowledges; the CAN FD build with CAN FD peers | sfwa-dronecan checkout at `../dronecan` (`SFWA_DRONECAN=`) |
 | `test_serial.py` | ArduPilot's `uploader.py` unmodified through a pseudo-terminal; protocol edge cases | `../ardupilot/Tools/scripts/uploader.py` (`UPLOADER_PY=`); a pty (the macOS sandbox denies them) |
 | `test_gd32e230.py` | GD32E230 flash limits, full-sized image, interrupted serial upload, wrong board ID, baud and handoff recovery | |
 | `test_srxl2.py` | handshake against Spektrum's reference slave, the update packet with `tools/mubl_srxl2.py` (its protocol class, and its command line through a pseudo-terminal), retries, 400 kbaud (also with answers lost while the device holds the fast rate) | a pty for the command-line test |

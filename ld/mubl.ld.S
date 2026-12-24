@@ -54,6 +54,7 @@ SECTIONS
 
 ASSERT(_estack - _ebss >= MUBL_MIN_STACK, "less than MUBL_MIN_STACK bytes left for the stack")
 #if MUBL_RISCV
+ASSERT(!DEFINED(__global_pointer$), "start.S does not set gp, but the linker would relax addresses to it")
 /* SG2002: the application resides either in SRAM immediately after µBL or in DDR at >= 0x80000000
  * (with an optional SRAM staging window for fip.bin). Verify that the big-core park block does not
  * overlap µBL, RAM, the application region, or the staging window. */

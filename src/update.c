@@ -4,7 +4,8 @@
  * The image is written in order.  Each sector is erased when the first byte for it arrives (an
  * already blank sector is not erased again), so the links keep running between erases and small
  * images do not pay for erasing the whole region.  The first sector is erased when the update
- * begins, which makes the old application unbootable at once.
+ * begins, which makes the old application unbootable at once (over DroneCAN an update begins when
+ * the first data arrives, so a file the server does not have costs nothing).
  *
  * The first MUBL_HOLD_SIZE bytes (the initial SP and reset vector) are kept in RAM and their flash
  * left erased.  When the image is complete, sectors after it that are not blank are erased, the
@@ -211,10 +212,10 @@ int update_finish(uint8_t owner)
         off -= G;
         if (!program(off, &u.first[off])) return fail(MUBL_E_FLASH);
     }
+    /* No second check: it would read what was checked above, and program() has compared the rest. */
     u.state = IDLE;
-    image_check(&app, NULL);
     mubl_set_app(&app);
-    return app.status == MUBL_APP_OK ? MUBL_OK : MUBL_E_FLASH;
+    return MUBL_OK;
 }
 
 void update_abort(uint8_t owner)

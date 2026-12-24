@@ -158,6 +158,18 @@ class Boot(unittest.TestCase):
         self.assertEqual(self.sim.stay_reason(), STAY_BOOT_LOOP)
         self.assertEqual(self.sim.run(3 * BOOT_DELAY), STATE_BOOTLOADER)
 
+    def test_update_restarts_boot_count(self):
+        """The count was the old application's: a new one gets all its attempts."""
+        self.test_boot_loop()
+        c = SerialClient(self.sim, 0)
+        c.identify()
+        c.upload(make_image(self.sim, seed=2))
+        for attempt in range(1, 4):
+            self.assertEqual(self.sim.run(BOOT_DELAY + 10), STATE_APP, attempt)
+            self.assertEqual(self.sim.read_handoff()['boot_attempts'], attempt)
+            self.sim.app_reset()
+        self.assertEqual(self.sim.stay_reason(), STAY_BOOT_LOOP)
+
     def test_confirmed_boot_resets_count(self):
         self.sim.load(make_image(self.sim))
         self.sim.boot()
@@ -242,6 +254,10 @@ class BootH7RawImages(BootH7):
         self.assertEqual(self.sim.run(50), STATE_APP)
         self.assertEqual(self.sim.flash(0, len(img)), img)
         self.assertEqual(self.sim.errors(), 0)
+
+
+class BootF4CrcUnit(Boot):
+    defines = {'MUBL_HW_CRC32': 1, 'STM32_CRC_V1': 1}
 
 
 class BootH7CrcUnit(BootH7):
@@ -376,6 +392,10 @@ class UpdateH7RawImages(UpdateH7):
     image_fmt = 'raw'
 
 
+class UpdateF4CrcUnit(Update):
+    defines = {'MUBL_HW_CRC32': 1, 'STM32_CRC_V1': 1}
+
+
 class UpdateH7CrcUnit(UpdateH7):
     defines = {'MUBL_HW_CRC32': 1}
 
@@ -478,12 +498,21 @@ class HardwareCrc(unittest.TestCase):
     """src/hal/stm32/crc_hw.c (CRC-32 in the CRC unit) against a model of the unit."""
 
     def test_against_model(self):
+        self.check()
+
+    def test_f4_unit(self):
+        self.check('STM32_CRC_V1')
+
+    def test_without_rbit(self):
+        self.check('STM32_CORTEX_M0')
+
+    def check(self, *variant):
         import subprocess
         from sim import BUILD, CC, ROOT
-        out = os.path.join(BUILD, 'crc_hw_test')
+        out = os.path.join(BUILD, '_'.join(('crc_hw_test',) + variant))
         os.makedirs(BUILD, exist_ok=True)
         subprocess.check_call([CC, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DMUBL_CRC_MODEL',
-                               '-DMUBL_HW_CRC32=1', '-I' + os.path.join(ROOT, 'boards/sim'),
+                               *['-D%s=1' % v for v in variant], '-DMUBL_HW_CRC32=1', '-I' + os.path.join(ROOT, 'boards/sim'),
                                '-I' + os.path.join(ROOT, 'src'), '-I' + os.path.join(ROOT, 'src/dronecan/classic'),
                                os.path.join(ROOT, 'tests', 'crc_hw_test.c'),
                                os.path.join(ROOT, 'src', 'hal', 'stm32', 'crc_hw.c'),

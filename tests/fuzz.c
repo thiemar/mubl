@@ -34,6 +34,7 @@ int sim_uart_recv(int port, uint8_t* out, int max, uint32_t baud);
 int sim_rx(uint32_t id, const uint8_t* data, uint8_t len, uint8_t fd, uint64_t now_us);
 int sim_tx(uint32_t* id, uint8_t* data, uint8_t* fd);
 void sim_can_bus_bitrate(uint32_t rate);
+void sim_can_alone(int on);
 void sim_blocking_time(int on);
 void sim_usb_plug(int on);
 void sim_usb_suspend(int on);
@@ -207,6 +208,7 @@ int main(int argc, char** argv)
         }
         sim_ram_set(sim_handoff_addr(), ram, sizeof ram);
         sim_can_bus_bitrate(below(2) ? 0 : 500000);
+        sim_can_alone(below(4) == 0);
         sim_blocking_time((int)below(2));
         sim_usb_attach_ms(below(1500));
         sim_usb_plug(below(3) != 0);

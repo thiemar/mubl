@@ -21,4 +21,5 @@ for frame in classic fd; do
         -t uavcan.protocol.debug.LogMessage=encode \
         -t uavcan.protocol.RestartNode=request:decode,response:encode \
         "$dsdl"
+    rm -f "$here/src/dronecan/$frame/dronecan_node_template.c"     # a starter program: µBL has its own
 done

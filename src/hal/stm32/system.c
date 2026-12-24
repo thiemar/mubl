@@ -310,7 +310,9 @@ void hal_deinit(void)
     quiesce();
 #if MUBL_HW_CRC32
     /* Reset values (the CRC unit has no reset bit on F0/F3), then its clock off. */
+#if !STM32_CRC_V1
     REG32(STM32_CRC + CRC_INIT) = 0xFFFFFFFFU;
+#endif
     REG32(STM32_CRC + CRC_CR) = CRC_CR_RESET;
     CRC_CLOCK_ENR &= ~CRC_CLOCK_BIT;
 #endif
