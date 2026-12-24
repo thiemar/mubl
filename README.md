@@ -375,7 +375,8 @@ application.
   host-presence stay rule as STM32 boards. `uploader.py` reports board ID 2002 and a 1024 KiB
   application region.
 - **Watchdog.** Watchdog 0 with `TOP_SYS_CTRL` bit 2 set performs a full chip reset on timeout,
-  returning execution to the boot ROM.
+  returning execution to the boot ROM. A small-core reset does not stop it: µBL refreshes one that
+  the application left running, and an application started after that has to go on doing so.
 - **Memory ordering.** C906 store buffers can delay store visibility to the other core indefinitely
   without an explicit barrier; cross-core writes are therefore followed by a `fence`.
 
@@ -449,7 +450,7 @@ call-graph output plus an exception frame; it is an upper bound.
 | h735g-dk | USB | 8,592 B | 896 B | 300 B |
 | tbs-lucid-h7 | USB, DroneCAN, serial | 14,492 B | 1,984 B | 360 B |
 | tbs-lucid-h7 | USB | 8,876 B | 896 B | 308 B |
-| licheervnano | USB (SG2002 RV64 + DDR3-1866) | 19,214 B | 872 B | 416 B |
+| licheervnano | USB (SG2002 RV64 + DDR3-1866) | 19,254 B | 872 B | 416 B |
 | f042, serial only | | 5,868 B | 640 B | 348 B |
 | f042, SRXL2 only | | 6,192 B | 536 B | 436 B |
 

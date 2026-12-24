@@ -69,13 +69,13 @@ void hal_delay_us(uint32_t us)
     }
 }
 
-/* Watchdog 0 performs a full chip reset (returning to the boot ROM) when MUBL_WATCHDOG is enabled.
+/* Watchdog 0 performs a full chip reset (returning to the boot ROM).  A small-core reset does not
+ * stop it, so one that the application started still runs here, and would cut an update short:
+ * refresh it whether or not MUBL_WATCHDOG starts it here (no effect while it is off).
  * Timeout period is 2^(16 + TORR) cycles of the 25 MHz crystal. */
 void hal_watchdog_refresh(void)
 {
-#if MUBL_WATCHDOG
     REG32(WDT0 + WDT_CRR) = WDT_KICK;
-#endif
 }
 
 static void watchdog_init(void)
