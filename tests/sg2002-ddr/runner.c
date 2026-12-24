@@ -10,7 +10,6 @@
 
 #include "ddr.h"
 
-static bool repeat_last;
 static enum { IDLE, SAMPLED, WAITING } timer;
 static uint32_t ticks, elapsed;
 
@@ -47,12 +46,6 @@ uint32_t ddr_read(uint32_t address)
     static uint32_t expected, value;
     if (timer != IDLE) fail("read before delay complete");
 
-    /* In the stuck-poll test the queue ends in repeated copies of a not-ready
-     * sample. Keep checking the address silently thereafter, up to the deadline. */
-    if (repeat_last && feof(stdin)) {
-        if (address != expected) fail("left stuck poll");
-        return value;
-    }
     const int fields = scanf("%" SCNx32 ",%" SCNx32 "\n", &expected, &value);
     if (fields != 2) fail("unexpected read or malformed stimulus");
     if (address != expected) {
@@ -65,7 +58,6 @@ uint32_t ddr_read(uint32_t address)
 
 void ddr_write(uint32_t address, uint32_t value)
 {
-    if (repeat_last && feof(stdin)) fail("write after stuck poll");
     if (address == 0x03000088U) {
         if (timer != SAMPLED) fail("delay request without initial sample");
         ticks = value;
@@ -79,7 +71,6 @@ void ddr_write(uint32_t address, uint32_t value)
 
 int main(int argc, char** argv)
 {
-    repeat_last = argc == 2 && strcmp(argv[1], "--repeat-last") == 0;
     char header[32];
     if (!fgets(header, sizeof header, stdin) || strcmp(header, "address,value\n")) {
         fail("expected read stimuli");

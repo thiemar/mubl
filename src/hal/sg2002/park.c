@@ -3,8 +3,8 @@
  *
  * The boot ROM starts µBL on the big C906. This module configures system clocks, initializes the
  * park block, releases the small C906 to run µBL, trains DDR concurrently, and then enters the
- * big-core job loop. DDR errors are reported in the park block; a stalled hardware poll blocks
- * only the big core while µBL remains active on the small core.
+ * big-core job loop. DDR errors are reported in the park block; a stalled hardware poll delays
+ * only the big core, until it gives up, while µBL remains active on the small core.
  *
  * Code executing here before start_little() must not access .data or .bss (constants and the
  * park-block stack only). Because C906 store buffers can delay visibility to the other core

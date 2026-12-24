@@ -38,7 +38,7 @@ static bool bist_passed(void)
 {
     ddr_write(DDR_BIST, 0x00030003U);
     const uint32_t status = ddr_poll(DDR_BIST + 0x80, 4, 4);
-    const bool ok = (status & 8U) == 0;
+    const bool ok = (status & 0xCU) == 4U;   /* done, and without an error */
     if (!ok) {
         /* Drain both halves of the odd and even error data before disabling BIST. */
         for (uint32_t off = 0x88; off <= 0x94; off += 4) (void)ddr_read(DDR_BIST + off);

@@ -62,7 +62,10 @@ static inline void ddr_update(uint32_t address, uint32_t mask, uint32_t value)
     ddr_write(address, (old & ~mask) | (value & mask));
 }
 
+/* Reads before a status poll gives up.  Training then carries on: the final BIST decides. */
+#ifndef DDR_POLL_LIMIT
 #define DDR_POLL_LIMIT 10000000U
+#endif
 
 static inline uint32_t ddr_poll(uint32_t address, uint32_t mask, uint32_t expected)
 {

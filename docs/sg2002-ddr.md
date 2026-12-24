@@ -38,13 +38,15 @@ The boot ROM loads µBL into TPU SRAM and starts execution on the big C906 (`sta
 
 Small-core startup proceeds concurrently with DDR training. Unrecognized memory types, geometry
 mismatches, and BIST failures are recorded in the park block. Hardware status polls inside the
-driver have no timeout (matching the reference sequence); if a poll stalls, the big core remains
-in `TRAINING` and does not accept jobs, while µBL remains responsive on the small core. Subsequent
-small-core resets (`hal_reset`) bypass this cold-boot sequence and preserve DDR contents and the
-park-block record.
+driver give up after 10 million reads (`DDR_POLL_LIMIT`) and training carries on, so the size probe
+and the final BIST decide the outcome; a final BIST that does not finish counts as failed. Until
+then the big core remains in `TRAINING` and does not accept jobs, while µBL remains responsive on
+the small core. Subsequent small-core resets (`hal_reset`) bypass this cold-boot sequence and
+preserve DDR contents and the park-block record.
 
-The bootloader integration departs from the FSBL reference sequence in two ways:
+The bootloader integration departs from the FSBL reference sequence in three ways:
 
+- **Status polls are bounded.** The reference polls without a limit.
 - **System clocks are configured before DDR training.** Setting system PLLs first allows the small
   C906 to start immediately. DDR uses its own PLL, whose synthesizer `sg2002_clock_init` does not
   modify; only CPU and bus clocks differ during training.
@@ -65,7 +67,7 @@ The bootloader integration departs from the FSBL reference sequence in two ways:
 | 2 | `MUBL_SG2002_DDR_TYPE_ERROR` | eFuse/strap memory type is incompatible with the selected build profile |
 | 3 | `MUBL_SG2002_DDR_SIZE_ERROR` | No valid x16 geometry, or probed size does not match `MUBL_SG2002_DDR_EXPECTED_MIB` |
 | 4 | `MUBL_SG2002_DDR_TRAINING` | Big core is currently executing DDR training |
-| 5 | `MUBL_SG2002_DDR_TEST_ERROR` | Final PRBS or SRAM BIST failed |
+| 5 | `MUBL_SG2002_DDR_TEST_ERROR` | Final PRBS or SRAM BIST failed or did not finish |
 | 6 | `MUBL_SG2002_DDR_TRAPPED` | Big core took an exception during training (`mcause`, `mepc`, `mtval` populated) |
 
 Define `MUBL_SG2002_PARK_ADDR` (from `board.h`) before including `app/mubl_sg2002.h`. Use
@@ -129,9 +131,10 @@ at most 224 bytes of big-core stack (measured via GCC stack-usage output without
 - **Host trace comparison.** `make test-ddr DDR_HANDOFF=/path/to/DDR-handoff` verifies
   `vectors.inc` against the reference CSVs (`tools/sg2002_ddr_vectors.py --check`) and runs
   `tests/sg2002-ddr/run.py` at `-O0` and `-Os`. Every read, write, access width, 32-bit timer-wrap
-  delay, stuck-PLL poll, disabled stub, and `sg2002_ddr_boot` status code is compared against all
-  218 reference traces (220,279 bus events: 156 successes, 57 unsupported types, 3 geometry errors,
-  and 2 failed final tests).
+  delay, disabled stub, and `sg2002_ddr_boot` status code is compared against all 218 reference
+  traces (220,279 bus events: 156 successes, 57 unsupported types, 3 geometry errors, and 2 failed
+  final tests). Traces edited to stall the PLL lock or a final BIST check that polls give up and
+  that an unfinished BIST is a failure.
 - **RV64 emulation.** `tests/sg2002-ddr/rv64.py <build_dir> <handoff_dir>` executes the linked BL2
   image in Unicorn (`unicorn >= 2.1`, `pyelftools`) to verify clock setup, small-core release,
   ordered DDR MMIO accesses, park-block publication, and conditional staged-application copying.

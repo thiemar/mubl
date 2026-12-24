@@ -26,13 +26,14 @@ enum {
     SG2002_DDR_OK = 0,
     SG2002_DDR_UNSUPPORTED = 1, /* unrecognized vendor or generation conflict */
     SG2002_DDR_GEOMETRY = 2,    /* no usable x16 timing row */
-    SG2002_DDR_TEST_FAILED = 3  /* a final BIST failed: BIST off, monitors not started */
+    SG2002_DDR_TEST_FAILED = 3  /* a final BIST failed or hung: BIST off, monitors not started */
 };
 
 /* Bootloader entry point. `info` must point to non-null SRAM storage. A disabled build
- * (DDR_BUILD == 0) returns SG2002_DDR_OK with size_word == 0. Hardware status polls have no
- * timeout. Unlike sg2002_ddr_init(), a failed final BIST returns SG2002_DDR_TEST_FAILED after
- * disabling BIST instead of halting permanently. */
+ * (DDR_BUILD == 0) returns SG2002_DDR_OK with size_word == 0. A hardware status poll that
+ * gives up (DDR_POLL_LIMIT) does not end training; the size probe and the final BIST decide.
+ * Unlike sg2002_ddr_init(), a final BIST that fails or does not finish returns
+ * SG2002_DDR_TEST_FAILED after disabling BIST instead of halting permanently. */
 int sg2002_ddr_boot(sg2002_ddr_info_t* info);
 
 /* Reference-trace entry point matching FSBL behavior, including synthetic mismatch cases and

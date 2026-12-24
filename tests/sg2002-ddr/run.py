@@ -4,8 +4,8 @@
     python3 tests/sg2002-ddr/run.py /path/to/DDR-handoff
     python3 tests/sg2002-ddr/run.py /path/to/DDR-handoff 181-auto-v03 --opt s --capture build/ddr
 
-The C runner receives read stimuli only. A timeout passes only for expected permanent halts (with
-a matching capture) or intentional stuck-poll tests with the expected prefix.
+The C runner receives read stimuli only. A timeout passes only for expected permanent halts, with
+a matching capture. Stalled polls are tested with edited traces and a low DDR_POLL_LIMIT.
 """
 
 import argparse
@@ -23,13 +23,15 @@ DDR = HERE.parents[1] / 'src/hal/sg2002/ddr'
 BUILDS = {'ddr_auto_x16': 1, 'ddr2_1333_x16': 1333, 'ddr3_1600_x16': 1600,
           'ddr3_1866_x16': 1866, 'ddr3_2133_x16': 2133}
 FAMILIES = {'cv180x': 180, 'cv181x': 181}
+POLL_LIMIT = 64                         # for the stalled polls; the driver's own is far higher
 
 
-def compile_host(cc, opt, family, build, folder):
-    binary = folder / f'ddr-{family}-{build}'
+def compile_host(cc, opt, family, build, poll_limit, folder):
+    binary = folder / f'ddr-{family}-{build}-{poll_limit}'
     sources = sorted(DDR.glob('*.c')) if build else [DDR / 'init.c']
     subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wundef', '-Wshadow',
                     '-O' + opt, '-DDDR_HOST_TEST', f'-DDDR_FAMILY={family}', f'-DDDR_BUILD={build}',
+                    *([f'-DDDR_POLL_LIMIT={poll_limit}U'] if poll_limit else []),
                     '-I', DDR, HERE / 'runner.c', *sources, '-o', binary], check=True)
     return binary
 
@@ -37,8 +39,6 @@ def compile_host(cc, opt, family, build, folder):
 def compare(binary, name, events, outcome, capture, boot=None):
     stimuli = 'address,value\n' + ''.join(e[2:] + '\n' for e in events if e.startswith('R,'))
     command = [binary]
-    if outcome == 'poll':
-        command.append('--repeat-last')
     if boot is not None:
         command.append('--boot')
     try:
@@ -122,10 +122,11 @@ def run(args):
         with tempfile.TemporaryDirectory() as tmp:
             binaries = {}
 
-            def host(family, build):
-                if (family, build) not in binaries:
-                    binaries[family, build] = compile_host(args.cc, opt, family, build, Path(tmp))
-                return binaries[family, build]
+            def host(family, build, poll_limit=None):
+                key = family, build, poll_limit
+                if key not in binaries:
+                    binaries[key] = compile_host(args.cc, opt, *key, Path(tmp))
+                return binaries[key]
 
             total = halts = 0
             guarded = [0, 0, 0, 0]
@@ -147,16 +148,33 @@ def run(args):
             for family in (180, 181):
                 compare(host(family, 0), f'{family}-none', [], 'return', capture)
                 compare(host(family, 0), f'boot-{family}-none', [], 'return', capture, (0,) * 7)
-            # Extend the first failed PLL lock read, keeping all non-status bits intact.
-            prefix = events('test-181-clock-2')[:19]
-            if prefix[-1] != 'R,0x08006010,0x6f404200':
+
+            # Never lock the PLL, keeping all non-status bits intact: the poll gives up after
+            # exactly POLL_LIMIT reads and the rest of the sequence follows.
+            stream = events('test-181-clock-2')
+            if stream[18:20] != ['R,0x08006010,0x6f404200', 'R,0x08006010,0x6f40c200']:
                 raise ValueError('missing first PLL poll')
-            compare(host(181, 1), 'stuck-pll', prefix + [prefix[-1]] * 63, 'poll', capture)
+            compare(host(181, 1, POLL_LIMIT), 'stuck-pll',
+                    stream[:18] + [stream[18]] * POLL_LIMIT + stream[20:], 'return', capture)
+            # Never finish one of the two final tests: the DDR must not pass for usable, and BIST
+            # is disabled as after an error.
+            for name in ('180-1866-v01', '181-1866-v01'):
+                stream = events(name)
+                trace = traces[name]
+                profile = profiles[trace['case']]
+                binary = host(FAMILIES[profile['family']], BUILDS[profile['build']], POLL_LIMIT)
+                starts = [i for i, e in enumerate(stream) if e == 'W,0x08010000,0x00030003']
+                for test, start in zip(('prbs', 'sram'), starts[-2:]):
+                    errors = [f'R,0x080100{i:02x},0x00000000' for i in range(0x88, 0x98, 4)]
+                    hung = (stream[:start + 1] + ['R,0x08010080,0x00000000'] * POLL_LIMIT +
+                            errors + ['W,0x08010000,0x00050000'])
+                    check_boot(binary, profile, {**trace, 'trace': f'hung-{test}-{name}',
+                                                 'outcome': 'halt'}, hung, capture)
             print(f'-O{opt} passed {len(selection)} traces, {total} events, '
                   f'{len(selection) - halts} returns and {halts} halts. '
                   f'Boot entry passed {guarded[0]} successes, {guarded[1]} unsupported, '
                   f'{guarded[2]} geometry errors and {guarded[3]} failed final tests. '
-                  'Both stubs and stuck PLL passed.')
+                  'Both stubs, stuck PLL and hung final tests passed.')
 
 
 if __name__ == '__main__':
