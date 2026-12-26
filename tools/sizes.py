@@ -44,16 +44,20 @@ def make(board, build, extra='', callgraph=False):
     subprocess.check_output(args, cwd=ROOT, stderr=subprocess.STDOUT)
 
 
-def size(build):
-    tool = os.path.join(ROOT, '..', 'toolchains', 'arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi',
-                        'bin', 'arm-none-eabi-size')
-    tool = tool if os.path.exists(tool) else 'arm-none-eabi-size'
+def make_var(board, name):
+    return subprocess.check_output(['make', '-s', '--no-print-directory', 'BOARD=' + board, 'print-' + name],
+                                   cwd=ROOT).decode().strip()
+
+
+def size(board, build):
+    """Query the family-specific size binary from the Makefile."""
+    tool = make_var(board, 'SIZE')
     out = subprocess.check_output([tool, os.path.join(ROOT, build, 'mubl.elf')]).decode().splitlines()[1].split()
     text, data, bss = (int(x) for x in out[:3])
     return text + data, data + bss
 
 
-def stack(build):
+def stack(build, family=''):
     """Deepest path through the call graph in the .ci (VCG) files."""
     nodes, edges = {}, {}
     for dirpath, _, files in os.walk(os.path.join(ROOT, build)):
@@ -96,8 +100,11 @@ def stack(build):
                 best = max(best, depth(r, seen))
         memo[n] = nodes.get(n, 0) + best
         return memo[n]
-    roots = [n for n in nodes if n.split(':')[-1] in ('Reset_Handler', 'main')]
+    roots = [n for n in nodes if n.split(':')[-1] in ('Reset_Handler', 'mubl_little_entry', 'main')]
     worst = max((depth(r, frozenset()) for r in roots), default=0)
+    if family == 'sg2002':
+        # SG2002 µBL runs with interrupts disabled (no SysTick or hardware exception frame).
+        return worst
     tick = max((depth(n, frozenset()) for n in nodes if n.split(':')[-1] == 'SysTick_Handler'), default=0)
     return worst + 32 + tick
 
@@ -108,16 +115,18 @@ def main():
     args = ap.parse_args()
     rows = []
     for b in boards():
+        family = make_var(b, 'FAMILY')
         make(b, 'build/sizes/' + b)
-        flash, ram = size('build/sizes/' + b)
+        flash, ram = size(b, 'build/sizes/' + b)
         make(b, 'build/sizes/' + b + '-cg', callgraph=True)
-        rows.append((b, 'as configured', flash, ram, stack('build/sizes/' + b + '-cg')))
+        rows.append((b, 'as configured', flash, ram, stack('build/sizes/' + b + '-cg', family)))
     for b, name, flags in VARIANTS:
+        family = make_var(b, 'FAMILY')
         tag = re.sub(r'\W+', '-', name)
         make(b, 'build/sizes/%s-%s' % (b, tag), flags)
-        flash, ram = size('build/sizes/%s-%s' % (b, tag))
+        flash, ram = size(b, 'build/sizes/%s-%s' % (b, tag))
         make(b, 'build/sizes/%s-%s-cg' % (b, tag), flags, callgraph=True)
-        rows.append((b, name, flash, ram, stack('build/sizes/%s-%s-cg' % (b, tag))))
+        rows.append((b, name, flash, ram, stack('build/sizes/%s-%s-cg' % (b, tag), family)))
     print('| Board | Links | Flash | RAM | Stack (bound) |')
     print('| --- | --- | ---: | ---: | ---: |')
     for r in rows:

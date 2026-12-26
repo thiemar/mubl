@@ -1,11 +1,12 @@
 /*
  * Application image validation.
  *
- * An image is bootable when its initial SP is in RAM this board has (MUBL_RAM_BASE/SIZE or a bank
- * listed in MUBL_STACK_RAM), its reset vector is Thumb code in the application region and, if it
- * carries a descriptor, the descriptor's size is inside the region, its CRCs (and for the ArduPilot
- * format, its board ID) match, and the reset vector is inside the image it describes.  An image without a descriptor is accepted only when
- * MUBL_IMG_RAW is enabled.
+ * An image is bootable when its initial SP is in board RAM (MUBL_RAM_BASE/SIZE or a bank
+ * listed in MUBL_STACK_RAM), its reset vector points to code in the application region (a Thumb
+ * address on Cortex-M, or an even address in the 2-word RISC-V image header), and, if it
+ * carries a descriptor, the descriptor size fits within the region, its CRCs (and for the ArduPilot
+ * format, its board ID) match, and the reset vector lies inside the image it describes. An image
+ * without a descriptor is accepted only when MUBL_IMG_RAW is enabled.
  *
  * Every bound is checked against the application region before anything is read, so a corrupt
  * descriptor cannot send the CRC loop outside it.  On parts with flash ECC the whole check runs
@@ -164,7 +165,7 @@ static void check(void* arg)
     app->status = MUBL_APP_EMPTY;
     if (sp == 0xFFFFFFFFU) return;
     app->status = MUBL_APP_BAD_VECTORS;
-    if (!sp_valid(sp) || (entry & 1U) == 0U || entry < MUBL_APP_BASE ||
+    if (!sp_valid(sp) || (entry & 1U) == (MUBL_RISCV ? 1U : 0U) || entry < MUBL_APP_BASE ||
         entry - MUBL_APP_BASE >= MUBL_APP_SIZE) {
         return;
     }
