@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 from clients import OK, SerialClient
-from sim import (APP_BAD_BOARD, APP_OK, LINK_DRONECAN, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_ALLOC, Sim,
+from sim import (APP_BAD_BOARD, APP_OK, LINK_DRONECAN, ROOT, STATE_APP, STATE_BOOTLOADER, STAY_ALLOC, STAY_HOLD_PIN, Sim,
                  make_image, mubl_image)
 
 DC = os.environ.get('SFWA_DRONECAN', os.path.join(ROOT, '..', 'dronecan'))
@@ -32,9 +32,11 @@ HEALTH_ERROR = 2
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCAN(unittest.TestCase):
     geometry = 1
+    frame = 'classic'
+    defines = {}
 
     def setUp(self):
-        self.sim = Sim(self.geometry).fresh()
+        self.sim = Sim(self.geometry, defines=self.defines, frame=self.frame).fresh()
         self.clock = VirtualClock()
         self.bus = VirtualBus(self.clock)
         self.sim.set_time(int(self.clock() * 1000))
@@ -47,7 +49,7 @@ class DroneCAN(unittest.TestCase):
             c.close()
 
     def node(self, node_id=None, **kw):
-        return Node(self.bus.attach(), node_id=node_id, clock=self.clock, **kw)
+        return Node(self.bus.attach(), node_id=node_id, clock=self.clock, send_canfd=self.frame == 'fd', **kw)
 
     def server(self, image=None, allocate=True):
         """Node 127: allocator, monitor and file server for app.bin."""
@@ -63,7 +65,13 @@ class DroneCAN(unittest.TestCase):
         self.files = dronecan.app.file_server.FileServer(s, lookup_paths=[self.tmp])
         self.closers.append(self.files)
         self.logs = []
-        s.add_handler(dronecan.uavcan.protocol.debug.LogMessage, lambda e: self.logs.append(e.message.text.decode()))
+        self.log_levels = []
+
+        def on_log(e):
+            self.assertEqual(e.message.source.decode(), 'mubl')
+            self.logs.append(e.message.text.decode())
+            self.log_levels.append(e.message.level.value)
+        s.add_handler(dronecan.uavcan.protocol.debug.LogMessage, on_log)
         self.status = {}
         s.add_handler(dronecan.uavcan.protocol.NodeStatus,
                       lambda e: self.status.__setitem__(e.transfer.source_node_id, e.message))
@@ -92,8 +100,14 @@ class DroneCAN(unittest.TestCase):
         crc1, crc2 = struct.unpack_from('<II', img, 0x200 + 8)
         self.assertEqual(info.software_version.image_crc, crc2 << 32 | crc1)
         self.assertEqual(bytes(info.hardware_version.unique_id)[:12], bytes(range(0xA0, 0xAC)))
-        self.assertEqual(info.hardware_version.major, 9999 >> 8)
-        self.assertEqual(self.status[nid].mode, MODE_MAINTENANCE)
+        self.assertEqual((info.hardware_version.major, info.hardware_version.minor), (9999 >> 8, 9999 & 0xFF))
+        self.assertEqual(info.software_version.optional_field_flags, 3)             # VCS commit and image CRC
+        self.assertEqual(len(info.hardware_version.certificate_of_authenticity), 0)
+        self.run_until(lambda: False, 2, [s])
+        for status in (info.status, self.status[nid]):
+            self.assertEqual((status.health, status.mode, status.sub_mode), (0, MODE_MAINTENANCE, 0))
+            self.assertEqual(status.vendor_specific_status_code, APP_OK | STAY_HOLD_PIN << 8)
+        self.assertAlmostEqual(self.status[nid].uptime_sec, self.sim.now() / 1000, delta=1.1)
         self.assertEqual(self.sim.errors(), 0)
 
     def test_autobaud(self):
@@ -133,7 +147,8 @@ class DroneCAN(unittest.TestCase):
         self.assertEqual(self.sim.state(), STATE_APP)
         self.assertEqual(self.sim.flash(0, len(img)), img)
         self.assertEqual(self.sim.read_handoff()['node_id'], nid)
-        self.assertIn('update complete', self.logs)
+        self.assertEqual(self.logs, ['update started', 'update complete'])
+        self.assertEqual(self.log_levels, [1, 1])                 # INFO
         self.assertEqual(self.sim.errors(), 0)
 
     def test_rejected_image(self):
@@ -147,6 +162,7 @@ class DroneCAN(unittest.TestCase):
         got = []
         s.request(req, nid, got.append)
         self.assertTrue(self.run_until(lambda: 'image rejected' in self.logs, 30, [s]))
+        self.assertEqual(self.log_levels, [1, 3])                 # ERROR
         self.assertEqual(got[0].response.error, 0)
         self.run_until(lambda: False, 1.5, [s])
         self.assertEqual(self.status[nid].health, HEALTH_ERROR)
@@ -213,6 +229,57 @@ class DroneCAN(unittest.TestCase):
         self.assertTrue(self.run_until(lambda: self.sim.boots() > boots, 2, [s]))
         self.assertTrue(got and got[0].response.ok)
 
+    def begin(self, s, nid, path='app.bin'):
+        P = dronecan.uavcan.protocol.file
+        s.request(P.BeginFirmwareUpdate.Request(source_node_id=127, image_file_remote_path=P.Path(path=path)), nid,
+                  lambda e: None)
+
+    def test_unreadable_file_keeps_the_application(self):
+        """Nothing is erased before the file server has sent the start of an image."""
+        img = make_image(self.sim, seed=3)
+        self.sim.load(img)
+        self.sim.set_hold(1)
+        self.sim.boot()
+        s = self.server(b'')
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+        nid = self.sim.node_id()
+        with self.assertLogs('dronecan.app.file_server', 'ERROR'):
+            self.begin(s, nid, 'missing.bin')
+            self.assertTrue(self.run_until(lambda: 'file server not responding' in self.logs, 10, [s]))
+        self.begin(s, nid)                                 # app.bin is empty
+        self.assertTrue(self.run_until(lambda: 'empty file' in self.logs, 10, [s]))
+        self.run_until(lambda: False, 1.5, [s])
+        self.assertEqual(self.status[nid].health, HEALTH_ERROR)
+        self.assertEqual(self.sim.app_status(), APP_OK)
+        self.assertEqual(self.sim.flash(0, len(img)), img)
+        # and the node is not stuck: the next request updates it
+        new = make_image(self.sim, size=20000, seed=4)
+        with open(os.path.join(self.tmp, 'app.bin'), 'wb') as f:
+            f.write(new)
+        self.begin(s, nid)
+        self.assertTrue(self.run_until(lambda: self.sim.state() == STATE_APP, 30, [s]))
+        self.assertEqual(self.sim.flash(0, len(new)), new)
+
+    def test_serial_update_starts_before_first_read(self):
+        """Another link may begin an update while DroneCAN waits for its file: it keeps it."""
+        self.sim.boot()
+        s = self.server(make_image(self.sim, seed=5))
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+        c = SerialClient(self.sim, port=0)
+        c.identify()
+        self.files.close()
+        self.closers.remove(self.files)
+        self.begin(s, self.sim.node_id())
+        self.run_until(lambda: False, 0.5, [s])
+        self.assertEqual(c.erase(), OK)
+        self.files = dronecan.app.file_server.FileServer(s, lookup_paths=[self.tmp])
+        self.closers.append(self.files)
+        self.assertTrue(self.run_until(lambda: 'cannot start' in self.logs, 10, [s]))
+        img = make_image(self.sim, seed=6)
+        c.upload(img)
+        self.assertEqual(self.sim.run(100), STATE_APP)
+        self.assertEqual(self.sim.flash(0, len(img)), img)
+
     def test_busy_while_serial_updates(self):
         self.sim.boot()
         s = self.server(make_image(self.sim))
@@ -252,6 +319,12 @@ class DroneCAN(unittest.TestCase):
 
 class DroneCANH7(DroneCAN):
     geometry = 2
+
+
+class DroneCANFD(DroneCANH7):
+    """The CAN FD build (src/dronecan/fd) with peers that send CAN FD."""
+    frame = 'fd'
+    defines = {'MUBL_CAN_FD': 1}
 
 
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
@@ -303,9 +376,42 @@ class DroneCANWaitAlloc(DroneCAN):
         self.assertEqual(self.sim.read_handoff()['node_id'], nid)
 
 
+class DroneCANAlone(DroneCAN):
+    """A fixed bitrate, so the node transmits from the start, also when nobody acknowledges."""
+    defines = {'MUBL_CAN_BITRATE': 1000000}
+    test_autobaud = test_silent_bus_cycles = None      # the bitrate is known
+
+    def longest_step(self, ms):
+        longest = 0
+        for _ in range(ms):
+            t = self.sim.now()
+            self.sim.run(1)
+            longest = max(longest, self.sim.now() - t)
+        return longest
+
+    def test_no_stall_without_acknowledgement(self):
+        for node_id in (0, 42):                 # allocation requests, then NodeStatus
+            self.sim.fresh()
+            self.sim.lib.sim_blocking_time(1)
+            self.sim.lib.sim_can_alone(1)
+            if node_id:
+                self.sim.write_handoff(link=0, node_id=node_id, bitrate=1000000)
+            self.sim.boot(keep_ram=bool(node_id))
+            self.assertLess(self.longest_step(10000), 5)
+
+    def test_allocation_once_another_node_appears(self):
+        self.sim.lib.sim_can_alone(1)
+        self.sim.boot()
+        self.run_until(lambda: False, 5, [])
+        s = self.server()
+        self.sim.lib.sim_can_alone(0)
+        self.assertTrue(self.run_until(lambda: self.sim.node_id() != 0, 10, [s]))
+
+
 @unittest.skipIf(dronecan is None, 'sfwa-dronecan not available')
 class DroneCANCanOnlyAndTimeout(unittest.TestCase):
     geometry = 1
+    frame = 'classic'
 
     def _make_sim(self, defines):
         self.sim = Sim(self.geometry, defines=defines).fresh()

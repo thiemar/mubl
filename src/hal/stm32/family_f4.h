@@ -54,6 +54,10 @@
 #define FLASH_CR_PSIZE_POS 8U
 #define FLASH_CR_STRT (1U << 16)
 #define FLASH_CR_LOCK (1U << 31)
+#define STM32_CRC 0x40023000U
+#define STM32_CRC_V1 1
+#define CRC_CLOCK_BIT (1U << 12)
+#define CRC_CLOCK_ENR RCC_AHB1ENR
 #ifndef MUBL_F4_PSIZE
 #define MUBL_F4_PSIZE 2U             /* x32: VDD 2.7-3.6 V (the granule is 4 bytes) */
 #endif

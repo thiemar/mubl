@@ -211,6 +211,12 @@ class Update(unittest.TestCase):
         self.assertEqual(self.sim.read_handoff()['srxl2_id'], DEVICE)
         self.assertEqual(self.sim.errors(), 0)
 
+    def test_update_without_dronecan(self):
+        """The CRC-16 is DroneCAN's where that is built, otherwise SRXL2's own."""
+        self.sim = Sim(1, dict(SRXL2_ONLY, MUBL_DRONECAN=0)).fresh()
+        self.u = srxl2.Updater(SimSrxl2Transport(self.sim, 0), DEVICE, log=lambda *a: None)
+        self.test_update_and_boot()
+
     def test_update_at_400k(self):
         img = make_image(self.sim, size=20000, seed=32)
         self.sim.boot()

@@ -69,13 +69,14 @@
 #ifndef MUBL_FLASH_ECC
 #define MUBL_FLASH_ECC (MUBL_FAMILY == MUBL_FAMILY_H7 || MUBL_FAMILY == MUBL_FAMILY_G4) /* reads can raise uncorrectable-error faults */
 #endif
-/* CRC-32 (image checks, GET_CRC, SRXL2 FINISH, handoff): in the CRC unit on F3, G4 and H7
- * (MUBL_HW_CRC32; F4's unit cannot do the reflected CRC-32; F0's can, but the driver is larger than
- * a bitwise loop), otherwise in software.  Software CRCs (CRC-32 without the CRC unit, CRC-64 for
+/* CRC-32 (image checks, GET_CRC, SRXL2 FINISH, handoff): in the CRC unit on F3, F4, G4 and H7
+ * (MUBL_HW_CRC32; F0's can do it too, but the driver is larger than a bitwise loop), otherwise in
+ * software.  Software CRCs (CRC-32 without the CRC unit, CRC-64 for
  * legacy images and the PX4 handoff) use 16-entry tables (64 B, 128 B) unless MUBL_CRC32_TABLE /
  * MUBL_CRC64_TABLE are 0: on F0 both run bit by bit, smaller and slower. */
 #ifndef MUBL_HW_CRC32
-#define MUBL_HW_CRC32 (MUBL_FAMILY == MUBL_FAMILY_F3 || MUBL_FAMILY == MUBL_FAMILY_G4 || MUBL_FAMILY == MUBL_FAMILY_H7)
+#define MUBL_HW_CRC32 (MUBL_FAMILY == MUBL_FAMILY_F3 || MUBL_FAMILY == MUBL_FAMILY_F4 || \
+                       MUBL_FAMILY == MUBL_FAMILY_G4 || MUBL_FAMILY == MUBL_FAMILY_H7)
 #endif
 #ifndef MUBL_CRC32_TABLE
 #define MUBL_CRC32_TABLE (MUBL_FAMILY != MUBL_FAMILY_F0)
@@ -273,15 +274,13 @@
 #ifndef MUBL_SERIAL_BAUD
 #define MUBL_SERIAL_BAUD 115200
 #endif
-/* Boards with a clock-dependent UART ceiling may define MUBL_SERIAL_MAX_BAUD
- * to reject unsupported SET_BAUD requests and fall back on an invalid handoff rate. */
-#if MUBL_FAMILY == MUBL_FAMILY_GD32E230
+/* The fastest rate SET_BAUD accepts; a handoff's rate outside 2400 to this gives way to the default.
+ * 1 Mbaud is what the slowest STM32 UART clock here can generate (G4, 16 MHz / 16).  GD32E230 could
+ * too, but at 8 MHz its main loop only keeps up with the bytes to about 300000 baud. */
 #ifndef MUBL_SERIAL_MAX_BAUD
-#define MUBL_SERIAL_MAX_BAUD 1000000U   /* IRC8M, 8x oversampling */
+#define MUBL_SERIAL_MAX_BAUD (MUBL_FAMILY == MUBL_FAMILY_GD32E230 ? 230400U : 1000000U)
 #endif
-#if MUBL_SERIAL_MAX_BAUD > 1000000U || MUBL_SERIAL_BAUD > MUBL_SERIAL_MAX_BAUD
-#error "GD32E230 USART0 requires a default baud within its configured limit (up to 1 MHz)"
-#endif
+#if MUBL_FAMILY == MUBL_FAMILY_GD32E230
 #ifndef MUBL_SERIAL_CHIP_DES
 #define MUBL_SERIAL_CHIP_DES "GD32E230,?"
 #endif

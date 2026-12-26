@@ -38,6 +38,7 @@ static struct {
     uint8_t action;
     uint8_t extended;
     uint8_t led;
+    uint8_t usb_host;         /* a USB host is connected (MUBL_USB_STAY): stays, whatever `stay` says */
 } m;
 
 uint8_t mubl_rank(uint8_t link)
@@ -178,7 +179,7 @@ void mubl_step(void)
         m.action = ACTION_NONE;
         start_app();
     }
-    if (m.stay == MUBL_STAY_NO && !update_active() && (int32_t)(now - m.deadline) >= 0) start_app();
+    if (mubl_stay_reason() == MUBL_STAY_NO && !update_active() && (int32_t)(now - m.deadline) >= 0) start_app();
 }
 
 uint32_t mubl_now(void)
@@ -203,16 +204,13 @@ void mubl_detected(uint8_t link)
 void mubl_hold(uint8_t link)
 {
     m.session.link = link;
+    if (MUBL_USB_STAY && link == MUBL_LINK_USB) return;       /* held while its host is connected */
     if (m.stay == MUBL_STAY_NO || m.stay == MUBL_STAY_ALLOC) m.stay = MUBL_STAY_HOST;
 }
 
 void mubl_usb_host(bool present)
 {
-    if (present && m.stay == MUBL_STAY_NO) {
-        m.stay = MUBL_STAY_USB;
-    } else if (!present && m.stay == MUBL_STAY_USB) {
-        m.stay = MUBL_STAY_NO;               /* boots now if the boot delay has passed */
-    }
+    m.usb_host = present;     /* gone: boots now if nothing else holds and the boot delay has passed */
 }
 
 void mubl_wait_alloc(bool waiting)
@@ -245,11 +243,12 @@ const mubl_app_t* mubl_app(void)
 void mubl_set_app(const mubl_app_t* app)
 {
     m.app = *app;
+    m.req.boot_attempts = 0;  /* an update: the count was the previous application's */
 }
 
 uint8_t mubl_stay_reason(void)
 {
-    return m.stay;
+    return m.stay == MUBL_STAY_NO && m.usb_host ? (uint8_t)MUBL_STAY_USB : m.stay;
 }
 
 const mubl_request_t* mubl_request(void)

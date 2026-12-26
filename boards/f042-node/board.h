@@ -27,7 +27,7 @@
 #ifndef MUBL_LINK_PRIORITY
 #define MUBL_LINK_PRIORITY MUBL_LINK_DRONECAN, MUBL_LINK_SRXL2, MUBL_LINK_SERIAL
 #endif
-#define MUBL_DC_LOG 0            /* 520 B on Cortex-M0; NodeStatus still reports the outcome */
+#define MUBL_DC_LOG 0            /* 368 B on Cortex-M0; NodeStatus still reports the outcome */
 
 #define MUBL_CAN_RX_PIN MUBL_PIN('A', 11, 4)
 #define MUBL_CAN_TX_PIN MUBL_PIN('A', 12, 4)
